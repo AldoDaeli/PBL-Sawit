@@ -1,7 +1,7 @@
 """Bentuk body request. Flask tidak memvalidasi body otomatis, jadi `badan()` membaca JSON, memastikannya objek, lalu membungkusnya
 dalam kelas `Isi` agar kolom bisa diakses sebagai atribut (`b.username`). Kolom yang tidak dikirim bernilai None (atau nilai bawaan),
 kolom tambahan dari klien diterima lalu diabaikan. Validasi isi dan pesan galat berbahasa Indonesia dikerjakan oleh
-app/validators.py dan route, sehingga pesan ke pengguna tetap seragam."""
+app/validator.py dan layanan, sehingga pesan ke pengguna tetap seragam."""
 from flask import request
 
 from .config import cfg
@@ -59,7 +59,7 @@ class KodeSajaIn(Isi): kolom = ('kode',)
 # ---- Belanja ----
 class KeranjangIn(Isi): kolom = ('produkId', 'qty'); bawaan = {'qty': 1}
 class QtyIn(Isi): kolom = ('qty',)
-class CheckoutIn(Isi): kolom = ('penerima', 'telepon', 'alamat', 'kota', 'kodePos', 'simpan', 'metode')
+class CheckoutIn(Isi): kolom = ('penerima', 'telepon', 'alamat', 'kota', 'kodePos', 'simpan', 'metode', 'voucher')   # voucher opsional
 class UlasanIn(Isi): kolom = ('produkId', 'rating', 'teks')
 class TeksIn(Isi): kolom = ('teks',)
 
@@ -73,6 +73,11 @@ class KirimIn(Isi): kolom = ('kurir', 'resi')
 # ---- Admin ----
 class ProdukIn(Isi):
     kolom = ('nama', 'kategori', 'harga', 'stok', 'gambar', 'deskripsi', 'spek', 'spesifikasi', 'bestSeller')
+
+class VoucherIn(Isi):
+    kolom = ('kode', 'jenis', 'nilai', 'cakupan', 'produkId', 'minBelanja', 'maksDiskon', 'kuota', 'maksPerPengguna', 'mulai', 'berakhir',
+             'aktif', 'publik')
+class KodeVoucherIn(Isi): kolom = ('kode',)
 
 # ---- Chat ----
 class ChatIn(Isi): kolom = ('isi',)

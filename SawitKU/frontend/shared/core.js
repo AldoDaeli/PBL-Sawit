@@ -173,9 +173,12 @@ const Api = {
   kerAdd: (pid, qty = 1) => Api._req('POST', '/keranjang', { produkId: pid, qty }),
   kerSet: (pid, qty) => Api._req('PUT', '/keranjang/' + pid, { qty }),
   kerHapus: pid => Api._req('DELETE', '/keranjang/' + pid),
-  checkout: a => Api._req('POST', '/checkout', a),   // a = {metode, penerima, telepon, alamat, kota, kodePos, simpan}; harga & stok dihitung server
+  checkout: a => Api._req('POST', '/checkout', a),   // a = {metode, penerima, telepon, alamat, kota, kodePos, simpan, voucher?}; harga, stok & diskon dihitung server
+  /* --- voucher (pembeli): daftar publik + pratinjau potongan untuk isi keranjang --- */
+  voucherPublik: () => Api._req('GET', '/voucher'),
+  cekVoucher: kode => Api._req('POST', '/voucher/cek', { kode }),   // -> {kode, ringkasan, subtotal, diskon, total}
   pesananSaya: () => Api._req('GET', '/pesanan/saya'),
-  pesananById: async id => (await Api.pesananSaya()).find(o => o.id === Number(id)) || null,
+  async pesananById(id) { try { return await this._req('GET', '/pesanan/' + Number(id)); } catch (e) { if (e.status === 404) return null; throw e; } },
   batal: id => Api._req('POST', `/pesanan/${id}/batal`),
   terima: (id, foto) => Api._req('POST', `/pesanan/${id}/terima`, foto ? { foto } : {}),   // foto barang tiba bersifat opsional
   /* --- pembayaran Midtrans: QR / nomor VA ditampilkan di halaman sendiri, lalu wajib unggah bukti --- */
@@ -202,6 +205,10 @@ const Api = {
     return f.id ? this._req('PUT', '/admin/produk/' + f.id, b) : this._req('POST', '/admin/produk', b);
   },
   produkHapus: id => Api._req('DELETE', '/admin/produk/' + id),
+  voucherAll: () => Api._req('GET', '/admin/voucher'),
+  voucherSimpan({ id, ...b }) { return id ? this._req('PUT', '/admin/voucher/' + id, b) : this._req('POST', '/admin/voucher', b); },
+  voucherToggle: id => Api._req('POST', `/admin/voucher/${id}/toggle`),
+  voucherHapus: id => Api._req('DELETE', '/admin/voucher/' + id),
   penggunaAll: () => Api._req('GET', '/admin/pengguna'),
   penggunaToggle: id => Api._req('POST', `/admin/pengguna/${id}/toggle`),
   ulasanAll: () => Api._req('GET', '/admin/ulasan'),
@@ -217,9 +224,8 @@ const $ = (s, r = document) => r.querySelector(s), $$ = (s, r = document) => [..
 // Ikon dari sprite /shared/icons.svg (satu berkas, di-cache browser)
 const I = (n, c = 'w-5 h-5') => `<svg class="ic ${c}" aria-hidden="true"><use href="/shared/icons.svg#${n}"/></svg>`;
 const ikon = (akar = document) => $$('[data-ikon]', akar).forEach(e => { if (!e.dataset.sudah) { e.dataset.sudah = 1; e.insertAdjacentHTML('afterbegin', I(e.dataset.ikon, e.dataset.kelas || 'w-5 h-5')); } });
-// Bintang rating 1-5 (nilai dibulatkan). Produk tanpa ulasan memakai ratingTeks() -> "Belum ada ulasan"
+// Bintang rating 1-5 (nilai dibulatkan). Produk tanpa ulasan ditampilkan "Belum ada ulasan" oleh template (data-ifnot="jumlahUlasan")
 const bintang = r => { const p = Math.round(r || 0); return `<span class="bintang" role="img" aria-label="Rating ${r || 0} dari 5">${[1, 2, 3, 4, 5].map(i => `<svg class="ic ic-isi ${i > p ? 'mati' : ''}" aria-hidden="true"><use href="/shared/icons.svg#star"/></svg>`).join('')}</span>`; };
-const ratingTeks = p => p.jumlahUlasan ? `${Number(p.rating).toFixed(1)} (${p.jumlahUlasan} ulasan)` : 'Belum ada ulasan';
 const avatar = (u, c = 'w-10 h-10') => u.foto && K.url(u.foto) ? `<img src="${K.url(u.foto)}" alt="" class="${c} rounded-full object-cover">` : `<span class="${c} rounded-full bg-brand-600 text-white grid place-items-center font-bold uppercase shrink-0">${K.esc(u.username[0])}</span>`;
 const badgeStatus = o => `<span class="lencana ${STATUS[o.status][2]}">${K.esc(namaStatus(o))}</span>`;
 

@@ -4,7 +4,13 @@
   --r-kartu:1.25rem; --r-kontrol:.8rem;
 }
 body{background:var(--kertas)}
-h1,h2,h3,.font-display{font-family:"Bricolage Grotesque","Plus Jakarta Sans",system-ui,sans-serif;letter-spacing:-.015em}
+/* Atribut `hidden` harus menang atas kelas tata letak (.flex/.grid Tailwind). Tanpa ini kerangka dashboard sempat tampil sebelum
+   JS memastikan sesi & peran (lalu dialihkan ke /masuk): bukan kebocoran data, tetapi terlihat seperti celah. */
+[hidden]{display:none!important}
+/* Item grid tidak boleh melebarkan kolomnya melebihi layar: tanpa ini teks `truncate`/`nowrap` (nama produk, tombol) membuat halaman
+   bisa digeser ke samping di HP. */
+.grid>*{min-width:0}
+h1,h2,h3{font-weight:400}   /* keluarga font diatur fonts.css; judul besar memakai kelas .font-judul */
 :focus-visible{outline:3px solid #38995e;outline-offset:2px;border-radius:.4rem}
 .ic{width:1.25rem;height:1.25rem;flex-shrink:0;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
 .ic-isi{fill:currentColor;stroke:none}
@@ -44,6 +50,22 @@ textarea.in{height:auto;padding:.6rem .9rem}
 .fav-aktif{color:#e11d48}.fav-aktif .ic{fill:currentColor}
 .denyut{animation:denyut .35s ease}@keyframes denyut{50%{transform:scale(1.35)}}
 
+/* ---- Promo & voucher: harga coret, lencana diskon, tiket voucher ---- */
+:root{--promo:#e11d48;--promo-muda:#fff1f2}
+.harga-promo{color:var(--promo)}
+.harga-coret{color:#94a3b8;font-weight:600;font-size:.78rem;text-decoration:line-through;text-decoration-thickness:1.5px;margin-left:.35rem}
+.lencana-diskon{display:inline-block;padding:.2rem .55rem;border-radius:.45rem .45rem .45rem .1rem;background:var(--promo);color:#fff;font-size:.72rem;font-weight:800;letter-spacing:.02em;box-shadow:0 6px 14px -6px rgba(225,29,72,.6)}
+.kode-voucher{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;letter-spacing:.08em;font-weight:800}
+/* Tiket: lubang setengah lingkaran di kiri-kanan + garis putus di tengah, seperti kupon sobek */
+.tiket{position:relative;background:#fff;border:1px solid var(--garis);border-radius:var(--r-kartu);padding:1.25rem 1.4rem}
+.tiket::before,.tiket::after{content:"";position:absolute;top:50%;width:18px;height:18px;margin-top:-9px;border-radius:9999px;background:var(--kertas);border:1px solid var(--garis)}
+.tiket::before{left:-10px;clip-path:inset(0 0 0 50%)}.tiket::after{right:-10px;clip-path:inset(0 50% 0 0)}
+.tiket-kecil{border:1.5px dashed #8ccda2;background:#f0f9f2;border-radius:.9rem;padding:.6rem .8rem}
+.chip-voucher{display:inline-flex;align-items:center;gap:.3rem;height:1.9rem;padding:0 .7rem;border-radius:9999px;border:1.5px dashed #5ab37c;background:#f0f9f2;color:var(--daun-tua);font-size:.75rem;font-weight:800;letter-spacing:.05em;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;transition:background .2s,transform .15s}
+.chip-voucher:hover{background:#dcf1e1}.chip-voucher:active{transform:scale(.96)}
+.opsi-radio{display:flex;align-items:center;gap:.55rem;border:1.5px solid #d9e1d6;border-radius:var(--r-kontrol);padding:.6rem .8rem;font-size:.85rem;font-weight:700;cursor:pointer;transition:border-color .2s,background .2s}
+.opsi-radio:has(input:checked){border-color:#38995e;background:#f0f9f2}
+
 /* ---- Tampil bertahap (hanya dipasang pada elemen yang diberi data-reveal) ---- */
 [data-reveal]{opacity:0;transform:translateY(22px);transition:opacity .6s cubic-bezier(.2,.8,.2,1),transform .6s cubic-bezier(.2,.8,.2,1)}
 [data-reveal].tampil{opacity:1;transform:none}
@@ -65,7 +87,9 @@ body.side-min .sidebar .nav-item{justify-content:center;padding-left:0;padding-r
 .nav-item:hover{background:#eef6f0;color:var(--daun)}
 .nav-item.aktif{background:var(--hutan);color:#fff}
 .nav-item .pin{position:absolute;right:.6rem;top:.5rem;min-width:1.15rem;height:1.15rem;border-radius:9999px;background:var(--sawit);color:var(--hutan);font-size:.65rem;font-weight:800;display:grid;place-items:center}
-@media (max-width:1023px){.sidebar{position:fixed;z-index:60;inset:0 auto 0 0;transform:translateX(-100%);width:272px!important}.sidebar.open{transform:none}
+/* HP/tablet: sidebar jadi laci (off-canvas). position memakai !important karena elemen ini juga berkelas Tailwind `sticky`; saat Tailwind CDN
+   dipakai, CSS-nya disisipkan SESUDAH base.css sehingga `sticky` menang dan sidebar tetap memakan 272px (konten terdorong ke kanan di HP). */
+@media (max-width:1023px){.sidebar{position:fixed!important;z-index:60;inset:0 auto 0 0;transform:translateX(-100%);width:272px!important}.sidebar.open{transform:none}
  body.side-min .sidebar .lbl,body.side-min .sidebar .sembunyi{opacity:1;width:auto;position:static}body.side-min .sidebar .nav-item{justify-content:flex-start;padding-left:1rem}}
 .kartu-stat{position:relative;overflow:hidden;border-radius:var(--r-kartu);padding:1.4rem;color:#fff}
 .kartu-stat::after{content:"";position:absolute;width:9rem;height:9rem;right:-2.5rem;bottom:-3.5rem;border-radius:2.2rem .5rem 2.2rem .5rem;background:rgba(255,255,255,.12);transform:rotate(12deg)}

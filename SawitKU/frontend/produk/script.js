@@ -12,7 +12,8 @@ async function render() {
   const [ul, favIds, semua] = await Promise.all([Api.ulasanTampil(p.id), Api.favorit(), Api.produk()]);
   const mirip = semua.filter(x => x.kategori === p.kategori && x.id !== p.id).slice(0, 4);
   const halaman = T.satu('t-produk', { ...p, fav: favIds.includes(p.id), habis: p.stok < 1, stokTipis: p.stok < 10, labelCart: p.stok < 1 ? 'Stok habis' : 'Tambah ke keranjang',
-    spek: Object.entries(p.spesifikasi || {}).map(([k, v]) => ({ k, v })), adaSpek: Object.keys(p.spesifikasi || {}).length > 0, adaMirip: mirip.length > 0 });
+    spek: Object.entries(p.spesifikasi || {}).map(([k, v]) => ({ k, v })), adaSpek: Object.keys(p.spesifikasi || {}).length > 0, adaMirip: mirip.length > 0,
+    adaVoucher: (p.voucher || []).length > 0 });
   const kosong = ul.length === 0;
   const daftar = $('#daftar-ulasan', halaman);
   daftar.replaceChildren(...(kosong ? [T.satu('t-ulasan-kosong', {})] : ul.map(u => {
@@ -26,6 +27,7 @@ document.addEventListener('click', e => {
   $('#bl-ok', m).onclick = async () => { try { await Api.balasUlasan(rid, $('#bl', m).value); m.tutup(); Toast.ok('Balasan terkirim.'); render(); } catch (x) { $('#bl-err', m).textContent = x.message; } };
 });
 document.addEventListener('click', async e => {
+  const s = e.target.closest('[data-salin-kode]'); if (s) Toast.ok(await K.salin(s.dataset.kode) ? `Kode ${s.dataset.kode} disalin. Tempel di keranjang saat checkout.` : 'Tidak bisa menyalin, salin manual.');
   const q = $('#qty'), t = e.target.closest('[data-q]'); if (t && produk) q.value = Math.min(produk.stok, Math.max(1, (+q.value || 1) + +t.dataset.q));
   try {
     if (e.target.closest('#btn-cart')) { if (!Sesi.user()) { Toast.err('Masuk dulu untuk berbelanja.'); return setTimeout(() => location.href = '/masuk?next=landing', 900); } await Api.kerAdd(id, +q.value); Toast.ok('Ditambahkan ke keranjang.'); badge(); }

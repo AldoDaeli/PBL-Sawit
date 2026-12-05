@@ -1,7 +1,7 @@
 // Konfigurasi Tailwind (dimuat setelah tailwind CDN). Palet hijau + animasi bersama.
 tailwind.config = {
   theme: { extend: {
-    fontFamily: { sans: ['"Plus Jakarta Sans"', 'system-ui', 'sans-serif'], display: ['"Bricolage Grotesque"', '"Plus Jakarta Sans"', 'system-ui', 'sans-serif'] },
+    fontFamily: { sans: ['Archiero', '"Arial Narrow"', 'system-ui', 'sans-serif'], display: ['Archiero', '"Arial Narrow"', 'system-ui', 'sans-serif'], judul: ['Decemberain', 'Georgia', 'serif'], ket: ['Haleeza', '"Segoe Script"', 'cursive'] },
     colors: { brand: { 50:'#f0f9f2',100:'#dcf1e1',200:'#bbe3c6',300:'#8ccda2',400:'#5ab37c',500:'#38995e',600:'#297b4a',700:'#22623d',800:'#1e4e33',900:'#173f2a' },
               sun: { 400:'#f7c948', 500:'#f0b429' },
               kertas: '#f6f8f2' },
