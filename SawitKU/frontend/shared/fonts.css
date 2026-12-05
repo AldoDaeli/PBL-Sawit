@@ -1,0 +1,36 @@
+/* ===== Font SawitKu (self-host, tanpa Google Fonts) =====
+   Decemberain -> judul besar (kelas .font-judul: h1/h2 besar, logo, angka 404)   --font-judul
+   Haleeza  -> teks keterangan tulisan tangan (kelas .font-ket, mis. "Paling dicari!") --font-ket
+   Archiero -> semua teks lainnya (isi, sub-judul, tombol, label, harga)       --font-body
+   Berkas font ditaruh di frontend/shared/fonts/ (lihat fonts/README.md). Selama berkas belum ada, browser memakai fallback. */
+@font-face{font-family:"Decemberain";font-style:normal;font-weight:100 900;font-display:swap;
+  src:local("Decemberain Demo Regular"),local("Decemberain Demo"),local("Decemberain"),url("/shared/fonts/Decemberain.woff2") format("woff2"),url("/shared/fonts/Decemberain.ttf") format("truetype"),url("/shared/fonts/Decemberain.otf") format("opentype");
+  /* hanya huruf Latin + spasi: tanda baca & angka versi DEMO diganti logo watermark, jadi diserahkan ke Archiero */
+  unicode-range:U+0020,U+0041-005A,U+0061-007A,U+00C0-024F}
+@font-face{font-family:"Haleeza";font-style:normal;font-weight:100 900;font-display:swap;
+  src:local("Haleeza"),url("/shared/fonts/Haleeza.woff2") format("woff2"),url("/shared/fonts/Haleeza.ttf") format("truetype"),url("/shared/fonts/Haleeza.otf") format("opentype")}
+@font-face{font-family:"Archiero";font-style:normal;font-weight:100 900;font-display:swap;
+  src:local("Archiero Bold"),local("Archiero"),url("/shared/fonts/Archiero.woff2") format("woff2"),url("/shared/fonts/Archiero.ttf") format("truetype"),url("/shared/fonts/Archiero.otf") format("opentype")}
+
+:root{
+  --font-judul:"Decemberain","Archiero","Bodoni 72","Bodoni MT","Playfair Display",Georgia,serif;
+  --font-ket:"Haleeza","Segoe Script","Bradley Hand","Brush Script MT",cursive;
+  --font-body:"Archiero","Arial Narrow","Roboto Condensed",system-ui,sans-serif;
+  --font-display:var(--font-body);
+}
+/* weight dideklarasikan sebagai rentang (100-900) supaya browser TIDAK membuat huruf tebal palsu dari satu berkas font */
+html{font-synthesis:none;-webkit-text-size-adjust:100%;text-size-adjust:100%}
+body{font-family:var(--font-body)}
+button,input,select,textarea{font-family:inherit}
+/* Decemberain: hanya judul besar. Selektor ganda agar menang atas kelas font-weight Tailwind */
+.font-judul,.font-judul.font-semibold,.font-judul.font-bold,.font-judul.font-extrabold{font-family:var(--font-judul);font-weight:400;letter-spacing:0;line-height:1.1;overflow-wrap:anywhere}
+/* Haleeza: teks keterangan tulisan tangan. Hurufnya tipis, jadi pakai ukuran agak besar (text-xl ke atas) */
+.font-ket,.font-ket.font-semibold,.font-ket.font-bold{font-family:var(--font-ket);font-weight:400;letter-spacing:0}
+
+/* Mobile: judul besar dikecilkan di layar sempit supaya tidak melebihi layar */
+@media (max-width:480px){
+  .font-judul.text-3xl{font-size:1.6rem}
+  .font-judul.text-4xl{font-size:1.85rem}
+  .font-judul.text-5xl{font-size:2.1rem}
+  .font-judul.text-6xl{font-size:3rem}
+}
