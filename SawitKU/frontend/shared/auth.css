@@ -14,7 +14,7 @@
 .auth-kartu{width:100%;max-width:21rem;background:linear-gradient(180deg,#fff,#fbfefc);border-radius:1.75rem;padding:2rem 1.7rem 1.75rem;
   box-shadow:0 30px 60px -28px rgba(23,63,42,.35),0 0 0 1px rgba(23,63,42,.04);animation:auth-masuk .5s cubic-bezier(.2,.8,.2,1) both}
 @keyframes auth-masuk{from{opacity:0;transform:translateY(16px) scale(.98)}}
-.auth-merk{display:flex;flex-direction:column;align-items:center;gap:.4rem;margin-bottom:1.25rem;font-family:"Bricolage Grotesque","Plus Jakarta Sans",sans-serif;font-weight:800;font-size:1.05rem;color:#1e293b}
+.auth-merk{display:flex;flex-direction:column;align-items:center;gap:.4rem;margin-bottom:1.25rem;font-family:var(--font-judul);font-weight:400;font-size:1.05rem;color:#1e293b}
 .auth-merk img{width:4rem;height:4rem;border-radius:9999px;object-fit:cover;box-shadow:0 8px 20px -8px rgba(23,63,42,.5)}
 .auth-merk b{color:var(--sawit)}
 /* daun dekoratif */
