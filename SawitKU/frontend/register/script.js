@@ -7,8 +7,6 @@ const cek = {
 };
 const warna = ['#f43f5e', '#f59e0b', '#84cc16', '#38995e'];
 function tampil(k) { const e = cek[k]($('#' + k).value.trim ? $('#' + k).value : ''); $('#e-' + k).textContent = e; $('#' + k).closest('.campur').classList.toggle('salah', !!e); return !e; }
-async function init() {
-}
 $('#lihat').onclick = () => { const f = $('#password'); f.type = f.type === 'password' ? 'text' : 'password'; };
 ['username', 'email', 'password', 'konfirmasi'].forEach(k => $('#' + k).addEventListener('blur', () => tampil(k)));
 $('#password').addEventListener('input', e => { const s = K.skorPassword(e.target.value); $$('.kuat').forEach((b, i) => b.style.background = i < s ? warna[s - 1] : ''); });
@@ -53,4 +51,3 @@ $('#ubah').onclick = () => {
   clearInterval(hitung); $('#form-otp').classList.add('hidden'); $('#form').classList.remove('hidden');
   $('#judul').textContent = 'Buat akun baru'; $('#sub').textContent = 'Gratis, cukup satu menit.';
 };
-init();

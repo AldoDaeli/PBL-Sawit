@@ -1,7 +1,7 @@
 'use strict';
 /* Dashboard admin. Markup ada di <template> pada index.html; berkas ini mengambil data dan mengisinya (lihat T di core.js). */
 let tabPesan = 'chat', uidChat = null, chatA = null, lencanaA = null, timerDaftar = null;
-let user, rentang = 'bulan', filterBayar = 'menunggu_verifikasi', filterUlasan = 'belum', cari = '', fotoProduk = null, lacakAwal = '';
+let user, rentang = 'bulan', filterBayar = 'menunggu_verifikasi', filterUlasan = 'belum', filterVoucher = 'semua', cari = '', fotoProduk = null, lacakAwal = '';
 const MIDTRANS = {   // status transaksi Midtrans -> [teks, kelas]; hanya bahan pertimbangan, bukan persetujuan
   pending: ['Menunggu bayar', 'bg-amber-100 text-amber-800'], settlement: ['Terbayar', 'bg-brand-100 text-brand-800'], capture: ['Terbayar', 'bg-brand-100 text-brand-800'],
   expire: ['Kedaluwarsa', 'bg-rose-100 text-rose-800'], cancel: ['Dibatalkan', 'bg-rose-100 text-rose-800'], deny: ['Ditolak', 'bg-rose-100 text-rose-800'], failure: ['Gagal', 'bg-rose-100 text-rose-800'],
@@ -15,6 +15,43 @@ const stat = (warna, judul, nilai, ket, rp = false) => T.satu('t-stat', { warna,
 const kosong = teks => T.satu('t-kosong', { teks });
 const hitungAngka = root => $$('[data-hitung]', root).forEach(e => Animasi.hitung(e, +e.dataset.hitung, e.dataset.rp ? rp : undefined));
 const pesananDari = id => Api.adminPesanan().then(l => l.find(x => x.id === id));
+
+/* ---- Voucher: status dari server -> [teks, kelas lencana]. Waktu dikirim sebagai ms epoch; input datetime-local memakai waktu lokal. ---- */
+const STATUS_VOUCHER = {
+  aktif: ['Berlaku', 'bg-brand-100 text-brand-800'], terjadwal: ['Terjadwal', 'bg-sky-100 text-sky-800'], nonaktif: ['Nonaktif', 'bg-slate-100 text-slate-600'],
+  kedaluwarsa: ['Kedaluwarsa', 'bg-rose-100 text-rose-800'], habis: ['Kuota habis', 'bg-amber-100 text-amber-800'],
+};
+const VOUCHER_BARU = { kode: '', jenis: 'persen', nilai: '', cakupan: 'semua', produkId: null, minBelanja: '', maksDiskon: '', kuota: '', maksPerPengguna: 1, mulai: null, berakhir: null, aktif: true, publik: true };
+const keInputWaktu = ms => ms ? new Date(ms - new Date(ms).getTimezoneOffset() * 60000).toISOString().slice(0, 16) : '';
+const dariInputWaktu = v => v ? new Date(v).getTime() : null;
+function dataVoucher(v) {
+  const [teksStatus, kelasStatus] = STATUS_VOUCHER[v.status] || [v.status, 'bg-slate-100 text-slate-600'];
+  return { ...v, teksStatus, kelasStatus, mati: !['aktif', 'terjadwal'].includes(v.status), besar: v.jenis === 'persen' ? v.nilai + '%' : rp(v.nilai),
+    labelCakupan: v.cakupan === 'semua' ? 'Semua barang' : 'Khusus ' + (v.produk || 'produk'),
+    periode: v.mulai || v.berakhir ? `${v.mulai ? wkt(v.mulai) : 'Sekarang'} – ${v.berakhir ? wkt(v.berakhir) : 'tanpa batas'}` : 'Tanpa batas waktu',
+    teksKuota: v.kuota ? `${v.terpakai} dari ${v.kuota} terpakai` : `${v.terpakai} terpakai (tanpa batas)`,
+    persenKuota: v.kuota ? Math.min(100, Math.round(v.terpakai / v.kuota * 100)) : 0,
+    teksPublik: v.publik ? 'Tampil di katalog' : 'Kode rahasia (tidak ditampilkan)', teksToggle: v.aktif ? 'Nonaktifkan' : 'Aktifkan' };
+}
+async function formVoucher(id) {
+  const [semua, produk] = await Promise.all([id ? Api.voucherAll() : [], Api.produk()]), v = semua.find(x => x.id === id) || VOUCHER_BARU;
+  const m = Modal.dari('t-voucher-form', { ...v, judul: id ? 'Ubah voucher' : 'Buat voucher', mulaiTeks: keInputWaktu(v.mulai), berakhirTeks: keInputWaktu(v.berakhir) }, 'max-w-xl');
+  const pilihan = nama => ($(`input[name="${nama}"]:checked`, m) || {}).value;
+  $$('input[name="fv-jenis"]', m).forEach(r => r.checked = r.value === v.jenis); $$('input[name="fv-cakupan"]', m).forEach(r => r.checked = r.value === v.cakupan);
+  $('#fv-publik', m).checked = v.publik; $('#fv-aktif', m).checked = v.aktif;
+  $('#fv-produk', m).replaceChildren(...produk.map(p => new Option(`${p.nama} (${rp(p.harga)})`, p.id, false, p.id === v.produkId)));
+  const sesuaikan = () => { const persen = pilihan('fv-jenis') === 'persen';
+    $('#fv-nilai-lbl', m).textContent = persen ? 'Besar diskon (%)' : 'Potongan (Rp)'; $('#fv-nilai', m).max = persen ? 90 : 10000000; $('#fv-nilai', m).step = persen ? 1 : 500;
+    $('#fv-maks-box', m).classList.toggle('invisible', !persen); $('#fv-produk', m).classList.toggle('hidden', pilihan('fv-cakupan') !== 'produk'); };
+  m.addEventListener('change', sesuaikan); sesuaikan();
+  $('#fv', m).onsubmit = async e => { e.preventDefault(); const persen = pilihan('fv-jenis') === 'persen', satu = pilihan('fv-cakupan') === 'produk', isi = s => $(s, m).value.trim();
+    try {
+      await Api.voucherSimpan({ id, kode: isi('#fv-kode').toUpperCase(), jenis: pilihan('fv-jenis'), nilai: isi('#fv-nilai'), cakupan: pilihan('fv-cakupan'), produkId: satu ? +$('#fv-produk', m).value : null,
+        maksDiskon: persen ? isi('#fv-maks') : 0, minBelanja: isi('#fv-min'), kuota: isi('#fv-kuota'), maksPerPengguna: isi('#fv-per') || 1,
+        mulai: dariInputWaktu($('#fv-mulai', m).value), berakhir: dariInputWaktu($('#fv-akhir', m).value), aktif: $('#fv-aktif', m).checked, publik: $('#fv-publik', m).checked });
+      m.tutup(); Toast.ok('Voucher disimpan.'); R.voucher();
+    } catch (x) { $('#fv-err', m).textContent = x.message; } };
+}
 
 /* ---- Chat pelanggan: daftar percakapan (kiri) + percakapan terpilih (kanan). Teks pelanggan hanya lewat textContent (T). ---- */
 async function segarkanDaftarChat() {
@@ -78,6 +115,11 @@ const R = {
     const a = (await Api.produk()).filter(p => !cari || p.nama.toLowerCase().includes(cari.toLowerCase())), tb = $('#pr-isi');
     if (a.length) T.daftar(tb, 't-produk-baris', a.map(p => ({ ...p, tipis: p.stok < 10 }))); else tb.replaceChildren(T.satu('t-produk-kosong', {}));
   },
+  async voucher() {
+    $('#vc-tab').replaceChildren(...tabs({ semua: 'Semua', aktif: 'Berlaku', terjadwal: 'Terjadwal', mati: 'Tidak berlaku' }, filterVoucher, 'tabVoucher'));
+    const l = (await Api.voucherAll()).map(dataVoucher).filter(v => filterVoucher === 'semua' || (filterVoucher === 'mati' ? v.mati : v.status === filterVoucher)), el = $('#vc-isi');
+    if (l.length) T.daftar(el, 't-voucher', l); else el.replaceChildren(kosong(filterVoucher === 'semua' ? 'Belum ada voucher. Buat voucher pertama untuk memberi diskon.' : 'Tidak ada voucher di kategori ini.'));
+  },
   async pembayaran() {
     const os = await Api.adminPesanan(), map = { menunggu_verifikasi: 'Menunggu verifikasi', menunggu_bayar: 'Belum bayar', diproses: 'Siap dikirim', dikirim: 'Dikirim', selesai: 'Selesai', dibatalkan: 'Dibatalkan', semua: 'Semua' };
     $('#pb-tab').replaceChildren(...tabs(map, filterBayar, 'tabBayar')); const l = os.filter(o => filterBayar === 'semua' || o.status === filterBayar), el = $('#pb-isi');
@@ -98,7 +140,7 @@ const R = {
     $('#ps-chat').classList.toggle('hidden', tabPesan !== 'chat'); $('#ps-isi').classList.toggle('hidden', tabPesan !== 'tamu');
     if (tabPesan === 'tamu') {   // formulir kontak dari pengunjung yang belum login (tidak bisa dibalas lewat chat -> balas lewat email)
       const l = await Api.pesanKontak();
-      $('#ps-isi').replaceChildren(...(l.length ? l.map(p => T.satu('t-pesan-tamu', { ...p, mailto: `mailto:${p.email}?subject=${encodeURIComponent('Re: ' + p.jenis + ' - SawitKu')}` })) : [kosong('Belum ada pesan tamu.')]));
+      $('#ps-isi').replaceChildren(...(l.length ? l.map(p => T.satu('t-pesan-tamu', { ...p, mailto: `mailto:${encodeURIComponent(p.email)}?subject=${encodeURIComponent('Re: ' + p.jenis + ' - SawitKu')}` })) : [kosong('Belum ada pesan tamu.')]));
       return;
     }
     await segarkanDaftarChat(); jadwalDaftarChat();
@@ -139,6 +181,10 @@ document.addEventListener('click', async e => {
   const a = e.target.closest('[data-aksi]'); if (!a) return; const kartu = a.closest('[data-id]'), id = +(a.dataset.id || (kartu && kartu.dataset.id)), v = a.dataset.v;
   try { switch (a.dataset.aksi) {
     case 'rentang': rentang = v; R.tren(); break; case 'tabBayar': filterBayar = v; R.pembayaran(); break; case 'tabUlasan': filterUlasan = v; R.ulasan(); break;
+    case 'tabVoucher': filterVoucher = v; R.voucher(); break;
+    case 'editVoucher': await formVoucher(id); break;
+    case 'toggleVoucher': { const r = await Api.voucherToggle(id); Toast.ok(r.aktif ? 'Voucher diaktifkan.' : 'Voucher dinonaktifkan.'); R.voucher(); break; }
+    case 'hapusVoucher': if (await Modal.konfirmasi('Hapus voucher ini? Pesanan yang sudah memakainya tetap menyimpan kode dan potongannya.', 'Hapus')) { await Api.voucherHapus(id); Toast.ok('Voucher dihapus.'); R.voucher(); } break;
     case 'edit': formProduk(id); break;
     case 'hapusProduk': if (await Modal.konfirmasi('Hapus produk ini secara permanen?', 'Hapus')) { await Api.produkHapus(id); Toast.ok('Produk dihapus.'); R.produk(); } break;
     case 'bukti': { const o = await pesananDari(id); if (o) Modal.dari('t-gambar', { src: o.bukti, alt: 'Bukti pembayaran' }, 'max-w-md'); break; }
@@ -151,7 +197,7 @@ document.addEventListener('click', async e => {
     case 'balas': balas(id); break; } }
   catch (er) { Toast.err(er.message); }
 });
-$('#pr-baru').onclick = () => formProduk(); $('#pr-cari').oninput = e => { cari = e.target.value.slice(0, 60); R.produk(); };
+$('#pr-baru').onclick = () => formProduk(); $('#vc-baru').onclick = () => formVoucher().catch(er => Toast.err(er.message)); $('#pr-cari').oninput = e => { cari = e.target.value.slice(0, 60); R.produk(); };
 (async () => {
   user = await Sesi.wajib('admin'); if (!user) return;
   $('#app').hidden = false; ikon();
