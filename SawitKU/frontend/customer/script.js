@@ -1,10 +1,11 @@
 'use strict';
 /* Dashboard customer. Markup ada di <template> pada index.html; berkas ini hanya mengambil data dan mengisinya (lihat T di core.js). */
 let user, filterPesanan = 'semua', rentang = 'semua', fotoBaru = null, METODE = null;
+let kodeVoucher = '', voucher = null;   // kode yang dipilih pembeli & hasil pratinjau server ({kode, ringkasan, subtotal, diskon, total})
 const kelompok = { semua: 'Semua', proses: 'Dalam proses', selesai: 'Selesai', batal: 'Dibatalkan' };
 const IKON_METODE = { qris: 'qr', bca: 'bank', bni: 'bank', bri: 'bank', permata: 'bank', mandiri: 'bank' };
 const BAYAR = ['diproses', 'dikirim', 'selesai'];
-const LUNAS = o => BAYAR.includes(o.status) && !!o.midtrans && ['settlement', 'capture'].includes(o.midtrans.status);   // angka belanja hanya dari pembayaran asli                       // status yang dihitung sebagai belanja
+const LUNAS = o => BAYAR.includes(o.status) && !!o.midtrans && ['settlement', 'capture'].includes(o.midtrans.status);   // angka belanja hanya dari pembayaran asli
 const metode = async () => METODE || (METODE = await Api.metodeBayar());
 const labelMetode = async kode => ((await metode()).find(m => m.kode === kode) || {}).label || 'Midtrans';
 
@@ -41,10 +42,16 @@ const R = {
     const t = $('#r-terbaru'); if (os.length) T.daftar(t, 't-terbaru', os.slice(0, 4).map(o => ({ ...o, gambar: o.items[0].gambar, judul: o.items[0].nama + (o.items.length > 1 ? ` +${o.items.length - 1} lainnya` : ''), namaStatus: namaStatus(o), kelasStatus: STATUS[o.status][2] }))); else t.replaceChildren(kosong('Belum ada pesanan.', 'Mulai belanja', '/#katalog'));
   },
   async keranjang() {
-    const k = await Api.keranjang(), el = $('#k-isi'); badgeNav();
-    if (!k.length) return el.replaceChildren(kosong('Keranjangmu masih kosong.', 'Mulai belanja', '/#katalog'));
-    const total = k.reduce((a, c) => a + c.p.harga * c.qty, 0), v = T.satu('t-keranjang', { jumlah: k.reduce((a, c) => a + c.qty, 0), total });
+    const [k, publik] = await Promise.all([Api.keranjang(), Api.voucherPublik().catch(() => [])]), el = $('#k-isi'); badgeNav();
+    if (!k.length) { voucher = null; return el.replaceChildren(kosong('Keranjangmu masih kosong.', 'Mulai belanja', '/#katalog')); }
+    // Potongan selalu dihitung ulang server untuk isi keranjang terbaru (jumlah barang bisa berubah); kode yang tak lagi berlaku dilepas
+    let galat = ''; voucher = null;
+    if (kodeVoucher) { try { voucher = await Api.cekVoucher(kodeVoucher); } catch (x) { galat = x.message; if (x.status !== 429) kodeVoucher = ''; } }
+    const subtotal = k.reduce((a, c) => a + c.p.harga * c.qty, 0), tersedia = publik.filter(x => !voucher || x.kode !== voucher.kode);
+    const v = T.satu('t-keranjang', { jumlah: k.reduce((a, c) => a + c.qty, 0), subtotal, total: voucher ? voucher.total : subtotal, voucher, tersedia, adaTersedia: tersedia.length > 0, kodeKetik: kodeVoucher });
     T.daftar($('#k-daftar', v), 't-ker-item', k); el.replaceChildren(v);
+    $('#v-err', v).textContent = galat;
+    $('#v-form', v).onsubmit = e => { e.preventDefault(); pakaiVoucher($('#v-kode', v).value); };
   },
   async pesanan() {
     $('#p-tab').replaceChildren(...tabs(kelompok, filterPesanan, 'tabPesanan'));
@@ -71,17 +78,26 @@ const R = {
     $('#pf-tel').value = user.telepon || ''; $('#pf-alm').value = user.alamat || ''; $('#pf-kota').value = user.kota || ''; $('#pf-pos').value = user.kodePos || ''; },
 };
 
+/* ---- Voucher di keranjang: server menghitung potongannya; klien hanya menyimpan kode yang dipilih ---- */
+async function pakaiVoucher(kode) {
+  kodeVoucher = String(kode || '').trim().toUpperCase();
+  if (!kodeVoucher) { $('#v-err').textContent = 'Isi kode voucher dulu.'; return; }
+  await R.keranjang();
+  if (voucher) Toast.ok(`Voucher ${voucher.kode} dipakai. Kamu hemat ${rp(voucher.diskon)}.`);
+}
+
 /* ---- Checkout: pilih metode bayar + alamat; pesanan dibuat dari dalam modal agar galat validasi tampil di form ---- */
 function checkout() {
   return new Promise(async ok => {
-    const dm = await metode(), m = Modal.dari('t-checkout', user, 'max-w-xl');
+    const dm = await metode(), k = await Api.keranjang(), subtotal = k.reduce((a, c) => a + c.p.harga * c.qty, 0);
+    const m = Modal.dari('t-checkout', { ...user, voucher, subtotal, totalBayar: voucher ? voucher.total : subtotal }, 'max-w-xl');
     $('#co-metode', m).replaceChildren(...dm.map((x, i) => { const e = T.satu('t-opsi-metode', { ...x, ikon: IKON_METODE[x.kode] || 'card' }); $('input', e).checked = i === 0; return e; })); ikon(m);
     m.addEventListener('click', e => { if (e.target.closest('[data-tutup]')) ok(null); });
     $('form', m).onsubmit = async e => { e.preventDefault(); const b = $('#al-btn', m), pilih = $('input[name=metode]:checked', m); b.disabled = true;
       if (!pilih) { $('#al-err', m).textContent = 'Pilih metode pembayaran.'; b.disabled = false; return; }
       try { const o = await Api.checkout({ metode: pilih.value, penerima: $('#al-pen', m).value, telepon: $('#al-tel', m).value, alamat: $('#al-alm', m).value,
-                                          kota: $('#al-kota', m).value, kodePos: $('#al-pos', m).value, simpan: $('#al-simpan', m).checked });
-        m.tutup(); ok(o); }
+                                          kota: $('#al-kota', m).value, kodePos: $('#al-pos', m).value, simpan: $('#al-simpan', m).checked, voucher: voucher ? voucher.kode : undefined });
+        kodeVoucher = ''; voucher = null; m.tutup(); ok(o); }
       catch (x) { $('#al-err', m).textContent = x.message; b.disabled = false; } };
   });
 }
@@ -112,6 +128,8 @@ document.addEventListener('click', async e => {
   try { switch (a.dataset.aksi) {
     case 'qty': { const c = (await Api.keranjang()).find(x => x.produkId === id); if (!c) break; const n = c.qty + +a.dataset.d; if (n < 1) break; await Api.kerSet(id, n); R.keranjang(); break; }
     case 'hapus': await Api.kerHapus(id); R.keranjang(); Toast.ok('Item dihapus.'); break;
+    case 'pilihVoucher': await pakaiVoucher(a.dataset.kode); break;
+    case 'lepasVoucher': kodeVoucher = ''; await R.keranjang(); Toast.ok('Voucher dilepas.'); break;
     case 'checkout': { const o = await checkout(); if (!o) break; user = await Api.saya(true); Toast.ok('Pesanan dibuat. Lanjut ke pembayaran.'); location.href = '/bayar/' + o.id; break; }
     case 'tabPesanan': filterPesanan = v; R.pesanan(); break; case 'rentang': rentang = v; R.statistik(); break;
     case 'lacak': lacakAwal = String(id); if (location.hash === '#lacak') R.lacak(); else location.hash = '#lacak'; break;
