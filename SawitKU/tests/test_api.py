@@ -1,12 +1,15 @@
-"""Uji alur bisnis end-to-end. Memakai SQLite dengan schema.sql yang sama (tanpa opsi khusus MariaDB).
-Jalankan: python -m unittest discover -s tests -v"""
+"""Uji alur bisnis end-to-end terhadap aplikasi yang memakai SQLAlchemy ORM. Memakai SQLite (model yang sama dengan MariaDB).
+Jalankan: python -m unittest discover -s tests -v   (butuh: pip install -r requirements.txt)"""
 import base64, gzip as _gzip, io, json, json as _json, os, re, shutil, sqlite3, tempfile, unittest
 from PIL import Image
 
 os.environ.setdefault('DB_PASSWORD', 'x')
-from app import create_app, db as dbmod, seed, otp, config, midtrans
-from app.db import Db
-from app.extensions import db as orm
+from app import create_app, config
+from app.infra.basisdata import BasisData
+from app.infra.email import PengirimEmail
+from app.konteks import konteks
+from app.seed import Seeder
+from app.services.pesanan import PesananService
 
 ROOT = os.path.dirname(os.path.dirname(__file__))
 
@@ -43,44 +46,32 @@ TMP = tempfile.mkdtemp()
 TEMPLATE = os.path.join(TMP, 'template.db')
 
 
-# ---- adapter SQLite: meniru antarmuka PyMySQL (%s -> ?, FOR UPDATE dibuang, baris = dict) ----
-class _Cur:
-    def __init__(self, c): self.c = c
-    def __enter__(self): return self
-    def __exit__(self, *a): return False
-    def execute(self, sql, args=()):
-        self.c.execute(re.sub(r'\s+FOR UPDATE', '', sql).replace('%s', '?'), tuple(args)); return self
-    def fetchall(self): return [dict(r) for r in self.c.fetchall()]
-    @property
-    def lastrowid(self): return self.c.lastrowid
-    @property
-    def rowcount(self): return self.c.rowcount
+def sqlite_url(path): return 'sqlite:///' + path
 
-class _Conn:
-    def __init__(self, path):
-        self.c = sqlite3.connect(path, check_same_thread=False); self.c.row_factory = sqlite3.Row
-        self.c.execute('PRAGMA foreign_keys=ON')
-    def cursor(self): return _Cur(self.c.cursor())
-    def commit(self): self.c.commit()
-    def rollback(self): self.c.rollback()
-    def close(self): self.c.close()
 
-def sqlite_db(path): return Db(_Conn(path))
+def buat_db(path, **seed):
+    """Database SQLite baru: tabel dari model ORM + data awal (Seeder). Mengembalikan hasil Seeder.jalankan."""
+    basis = BasisData(sqlite_url(path))
+    basis.buat_tabel()
+    with basis.buka() as sesi: hasil = Seeder(sesi).jalankan(**seed)
+    basis.tutup()
+    return hasil
 
-def _schema():
-    with open(os.path.join(ROOT, 'schema.sql'), encoding='utf-8') as f: t = f.read()
-    t = '\n'.join(l for l in t.splitlines() if not l.strip().startswith('--'))
-    t = re.sub(r'\)\s*ENGINE=[^;]*;', ');', t)
-    t = re.sub(r'INT NOT NULL AUTO_INCREMENT PRIMARY KEY', 'INTEGER PRIMARY KEY AUTOINCREMENT', t)
-    return t
 
-def setUpModule():
-    d = sqlite_db(TEMPLATE)
-    for s in _schema().split(';'):
-        if s.strip(): d.run(s)
-    d.commit(); seed.jalankan(d, riwayat=False, pesanan=True); d.close()
-
+def setUpModule(): buat_db(TEMPLATE, riwayat=False, pesanan=True)
 def tearDownModule(): shutil.rmtree(TMP, ignore_errors=True)
+
+
+class EmailUji(PengirimEmail):
+    """Pengirim email palsu: kode OTP dikumpulkan di `kode` (email asli tidak dikirim saat tes)."""
+    def __init__(self, cfg, kode, info):
+        super().__init__(cfg)
+        self.kode, self.info = kode, info
+
+    def kirim_kode(self, email, username, kode, **k): self.kode[email] = kode
+    def kirim_reset(self, email, username, kode): self.kode['reset:' + email] = kode
+    def kirim_info_password_diubah(self, email, username): self.info.append(email)
+    def kirim_info_email_diganti(self, email_lama, username, email_baru): self.info.append(email_lama)
 
 
 RESI = {'kurir': 'JNE', 'resi': 'JN1234567890'}
@@ -92,21 +83,31 @@ def png_url(w=40, h=30, fmt='PNG'):
 
 
 class Dasar(unittest.TestCase):
-    def setUp(self):
-        self.dbfile = os.path.join(TMP, self.id() + '.db'); shutil.copy(TEMPLATE, self.dbfile)
-        self.up = os.path.join(TMP, 'up_' + self.id())
-        self.app = create_app({'TESTING': True, 'JWT_SECRET': 'r' * 40, 'MIDTRANS_SERVER_KEY': 'SB-Mid-server-xyz', 'UPLOAD_DIR': self.up, 'SQLALCHEMY_DATABASE_URI': 'sqlite:///' + self.dbfile, 'SWEEP_INTERVAL_MS': 0, 'CORS_ORIGINS': ['http://front.test']})
-        self._orig = dbmod.connect
-        dbmod.connect = lambda: sqlite_db(self.dbfile)
+    def buat_app(self, dbfile, **lebih):
+        self.dbfile = dbfile
+        self.app = create_app({'TESTING': True, 'JWT_SECRET': 'r' * 40, 'MIDTRANS_SERVER_KEY': 'SB-Mid-server-xyz', 'UPLOAD_DIR': self.up,
+                               'SWEEP_INTERVAL_MS': 0, 'CORS_ORIGINS': ['http://front.test'], 'DB_URL': sqlite_url(dbfile), **lebih})
+        self.kontainer = self.app.extensions['sawitku']
         self.c = TestClient(self.app, raise_server_exceptions=False, follow_redirects=False)
-        self.mid, self.mid_status, self._panggil = [], 'pending', midtrans._panggil
-        midtrans._panggil = self._midtrans_palsu
-        self.kode = {}                                  # email -> kode OTP terakhir (email asli tidak dikirim saat tes)
-        self._kirim = otp.kirim_kode
-        otp.kirim_kode = lambda email, username, kode, **k: self.kode.__setitem__(email, kode)
-        self._reset = otp.kirim_reset; self._info = otp.kirim_info_password_diubah; self.info = []
-        otp.kirim_reset = lambda email, username, kode: self.kode.__setitem__('reset:' + email, kode)
-        otp.kirim_info_password_diubah = lambda email, username: self.info.append(email)
+        self.mid, self.mid_status = [], 'pending'
+        self.kontainer.midtrans._panggil = self._midtrans_palsu
+        self.kode, self.info = {}, []                    # email -> kode OTP terakhir; email pemberitahuan yang "terkirim"
+        self.kontainer.email = EmailUji(config.cfg, self.kode, self.info)
+
+    def setUp(self):
+        dbfile = os.path.join(TMP, self.id() + '.db'); shutil.copy(TEMPLATE, dbfile)
+        self.up = os.path.join(TMP, 'up_' + self.id())
+        self.buat_app(dbfile)
+
+    def tearDown(self):
+        self.kontainer.basis.tutup()
+
+    def sapu(self):
+        """Jalankan sapu pesanan di luar request (seperti pekerjaan terjadwal)."""
+        with self.app.app_context():
+            k = konteks()
+            try: PesananService(k).sapu(paksa=True)
+            finally: k.tutup()
 
     def _midtrans_palsu(self, url, payload=None):
         """Midtrans palsu: mencatat panggilan dan membalas seperti Core API sandbox."""
@@ -129,10 +130,14 @@ class Dasar(unittest.TestCase):
         self.tagihan(oid, tok)
         return self.req('POST', f'/pesanan/{oid}/bukti', body, tok)
 
-    def tearDown(self):
-        with self.app.app_context(): orm.engine.dispose()       # tutup koneksi ORM ke berkas SQLite tes
-        midtrans._panggil = self._panggil
-        dbmod.connect = self._orig; otp.kirim_kode = self._kirim; otp.kirim_reset = self._reset; otp.kirim_info_password_diubah = self._info
+    def sql(self, q, a=()):
+        """SQL mentah langsung ke berkas SQLite (sengaja TANPA ORM: pemeriksa independen terhadap yang ditulis aplikasi)."""
+        d = sqlite3.connect(self.dbfile); d.row_factory = sqlite3.Row
+        d.execute('PRAGMA foreign_keys=ON')   
+        try:
+            c = d.execute(q.replace('%s', '?'), tuple(a)); r = [dict(x) for x in c.fetchall()] if q.strip().upper().startswith('SELECT') else None
+            d.commit(); return r
+        finally: d.close()
 
     def daftar_penuh(self, username, email, pw):
         """Daftar + verifikasi OTP; kembalikan status verifikasi."""
@@ -147,9 +152,6 @@ class Dasar(unittest.TestCase):
 
     def login(self, u, pw):
         s, j = self.req('POST', '/auth/masuk', {'username': u, 'password': pw}); self.assertEqual(s, 200, j); return j['data']['token']
-
-    def sql(self, q, a=()):
-        d = sqlite_db(self.dbfile); r = d.all(q, a) if q.strip().upper().startswith('SELECT') else d.run(q, a); d.commit(); d.close(); return r
 
     def media(self, path):
         """Isi gambar unggahan (BytesIO) dari tabel media, atau None bila tidak ada."""
@@ -254,8 +256,8 @@ class TestAuth(Dasar):
 
     def test_otp_gagal_kirim_email_tidak_menyimpan_pendaftaran(self):
         from app.errors import ApiError
-        def gagal(*a): raise ApiError('Gagal mengirim email kode OTP.', 502)
-        otp.kirim_kode = gagal
+        def gagal(*a, **k): raise ApiError('Gagal mengirim email kode OTP.', 502)
+        self.kontainer.email.kirim_kode = gagal
         self.assertEqual(self.req('POST', '/auth/daftar', {'username': 'tono_1', 'email': 'tono@mail.com', 'password': 'Rahasia123'})[0], 502)
         self.assertEqual(self.sql('SELECT COUNT(*) AS n FROM otp_daftar')[0]['n'], 0)
 
@@ -398,19 +400,17 @@ class TestAuth(Dasar):
         self.assertEqual(G('?dari=99999999999999'), 0)
 
     def test_log_audit_dibersihkan_setelah_LOG_HARI(self):
-        from app import services
         self.login('budi_santoso', 'Budi12345')
         self.sql('UPDATE log_audit SET waktu=1')                      # log sangat lama
         self.login('siti_aulia', 'Siti12345')
-        d = sqlite_db(self.dbfile); services.sapu(d, paksa=True); d.close()
+        self.sapu()
         self.assertEqual([x['username'] for x in self.sql('SELECT username FROM log_audit')], ['siti_aulia'])
 
     def test_log_audit_sapu_otomatis_tercatat_tanpa_request(self):
         """Pembatalan/penyelesaian otomatis berjalan di luar request: tetap masuk log dengan peran 'sistem'."""
-        from app import services
         t = self.login('budi_santoso', 'Budi12345'); o = self.beli(t)
         self.sql('UPDATE pesanan SET batas_bayar=1 WHERE id=%s', (o['id'],))
-        d = sqlite_db(self.dbfile); services.sapu(d, paksa=True); d.close()
+        self.sapu()
         r = self.sql("SELECT peran, target FROM log_audit WHERE aksi='pesanan.batal_otomatis'")
         self.assertEqual([(x['peran'], x['target']) for x in r], [('sistem', f"pesanan#{o['id']}")])
 
@@ -618,6 +618,14 @@ class TestPesanan(Dasar):
         x = [p for p in self.req('GET', '/pesanan/saya', tok=t)[1]['data'] if p['id'] == o['id']][0]
         self.assertEqual((x['status'], x['alasan']), ('dibatalkan', 'Melewati batas waktu pembayaran.')); self.assertEqual(self.stok(3), awal)
 
+    def test_pesanan_lunas_di_midtrans_tidak_dibatalkan_otomatis(self):
+        """Pembeli sudah membayar (Midtrans settlement) tapi belum unggah bukti saat batas lewat: pesanan TIDAK dibatalkan, stok tidak dilepas."""
+        t = self.login('budi_santoso', 'Budi12345'); o = self.beli(t); self.tagihan(o['id'], t); stok = self.stok(3)
+        self.sql("UPDATE pesanan SET batas_bayar=1, midtrans_status='settlement' WHERE id=%s", (o['id'],))
+        self.sapu()
+        self.assertEqual(self.sql('SELECT status FROM pesanan WHERE id=%s', (o['id'],))[0]['status'], 'menunggu_bayar'); self.assertEqual(self.stok(3), stok)
+        self.assertEqual(self.req('POST', f"/pesanan/{o['id']}/bukti", {'bukti': png_url()}, t)[0], 200)        # masih bisa unggah bukti
+
     def test_stok_habis_ditolak_saat_checkout_kedua(self):
         budi, siti = self.login('budi_santoso', 'Budi12345'), self.login('siti_aulia', 'Siti12345')
         self.sql('UPDATE produk SET stok=3 WHERE id=3')
@@ -726,7 +734,7 @@ class TestKeamananTambahan(Dasar):
         self.assertEqual(self.req('POST', '/profil/email/verifikasi', {'kode': '123456'})[0], 401)
 
     def test_otp_gagal_tertutup_tanpa_smtp(self):
-        otp.kirim_kode = self._kirim                         # pakai fungsi asli
+        self.kontainer.email = PengirimEmail(config.cfg)     # pengirim asli
         config.cfg.update(SMTP_HOST='', OTP_CETAK_KODE=False)
         s, j = self.req('POST', '/auth/daftar', {'username': 'tono_1', 'email': 'tono@mail.com', 'password': 'Rahasia123'})
         self.assertEqual(s, 503); self.assertNotIn('kode', str(j).lower().replace('kode otp', ''))
@@ -735,10 +743,8 @@ class TestKeamananTambahan(Dasar):
         self.assertEqual(self.req('POST', '/auth/daftar', {'username': 'tono_1', 'email': 'tono@mail.com', 'password': 'Rahasia123'})[0], 200)
 
     def test_seed_perintah_cli_memakai_password_acak(self):
-        baru = os.path.join(TMP, 'seed_acak.db'); d = sqlite_db(baru)          # database kosong baru, seperti `python manage.py init-db` lalu `seed`
-        for s in _schema().split(';'):
-            if s.strip(): d.run(s)
-        d.commit(); kred = seed.jalankan(d, riwayat=False, acak=True, pesanan=True); d.close(); self.dbfile = baru
+        baru = os.path.join(TMP, 'seed_acak.db')          # database kosong baru, seperti `python manage.py init-db` lalu `seed`
+        kred = buat_db(baru, riwayat=False, acak=True, pesanan=True); self.kontainer.basis.tutup(); self.buat_app(baru)
         sandi = dict(kred); self.assertEqual(set(sandi), {'admin', 'budi_santoso', 'siti_aulia'})
         self.assertTrue(all(len(v) >= 12 for v in sandi.values()) and len(set(sandi.values())) == 3)
         for lama in ('Admin12345', 'Budi12345', 'Siti12345'): self.assertNotIn(lama, sandi.values())
@@ -819,7 +825,7 @@ class TestChat(Dasar):
         kode = [self.req('POST', '/chat', {'isi': f'p{i}'}, self.bud)[0] for i in range(7)]
         self.assertEqual(kode, [201] * 5 + [429] * 2)
         self.assertEqual(self.req('POST', '/chat', {'isi': 'siti'}, self.sit)[0], 201)                         # batas per akun: Siti tidak ikut terblokir
-        from app import security; security.reset_laju(); config.cfg.update(LAJU_CHAT=100, CHAT_MAKS_BERUNTUN=6)
+        self.kontainer.laju.reset(); config.cfg.update(LAJU_CHAT=100, CHAT_MAKS_BERUNTUN=6)
         self.assertEqual(self.req('POST', '/chat', {'isi': 'ke-6'}, self.bud)[0], 201)                        # total tanpa balasan: 5 + 1 = 6
         s, j = self.req('POST', '/chat', {'isi': 'ke-7'}, self.bud); self.assertEqual(s, 429); self.assertIn('belum membalas', j['error'])
         self.req('POST', f"/admin/chat/{self.uid('budi_santoso')}", {'isi': 'Maaf baru balas'}, self.adm)
@@ -847,7 +853,7 @@ class TestPerforma(Dasar):
     def test_gzip_hanya_bila_diminta_dan_sah(self):
         r = self.c.get('/api/produk', headers={'Accept-Encoding': 'identity'}); self.assertNotIn('Content-Encoding', r.headers)
         r = self.c.get('/api/produk', headers={'Accept-Encoding': 'gzip'}); self.assertEqual(r.headers.get('Content-Encoding'), 'gzip')
-        import json; self.assertEqual(len(json.loads(r.content)['data']), 12); self.assertIn('Accept-Encoding', r.headers['Vary'])
+        self.assertEqual(len(json.loads(r.content)['data']), 12); self.assertIn('Accept-Encoding', r.headers['Vary'])
         r = self.c.get('/shared/core.js', headers={'Accept-Encoding': 'gzip'}); self.assertEqual(r.headers.get('Content-Encoding'), 'gzip')
         self.assertIn('const Api', r.content.decode())
         r2 = self.c.get('/shared/core.js', headers={'Accept-Encoding': 'gzip'}); self.assertEqual(r.content, r2.content)     # versi kompresi di-cache memori
@@ -863,7 +869,7 @@ class TestPerforma(Dasar):
 
     def test_tailwind_build_otomatis_menggantikan_cdn(self):
         asal = config.cfg['FRONTEND_DIR']; tmp = os.path.join(TMP, 'fe_' + self.id()); shutil.copytree(asal, tmp)
-        app2 = create_app({'TESTING': True, 'FRONTEND_DIR': tmp, 'UPLOAD_DIR': self.up}); c2 = TestClient(app2, follow_redirects=False)
+        app2 = create_app({'DB_URL': sqlite_url(self.dbfile), 'TESTING': True, 'FRONTEND_DIR': tmp, 'UPLOAD_DIR': self.up}); c2 = TestClient(app2, follow_redirects=False)
         h = c2.get('/masuk').text; self.assertIn('cdn.tailwindcss.com', h); self.assertIn("'unsafe-eval'", h)    # belum di-build: pakai CDN
         open(os.path.join(tmp, 'shared', 'app.css'), 'w').write('.x{color:red}')
         for hal in ('/', '/masuk', '/daftar', '/dashboard', '/admin', '/produk/1'):
@@ -1124,11 +1130,10 @@ class TestTerimaBarang(Dasar):
         self.assertEqual(self.req('POST', f'/admin/pesanan/{oid}/sampai', tok=adm)[0], 200)
         self.assertEqual(self.req('POST', f'/admin/pesanan/{oid}/sampai', tok=adm)[0], 409)  # tidak bisa dua kali
         o = self.ambil(t, oid); self.assertEqual(o['status'], 'dikirim'); self.assertTrue(o['batasTerima'])
-        from app import services
-        services.sapu(dbmod.connect(), paksa=True)
+        self.sapu()
         self.assertEqual(self.ambil(t, oid)['status'], 'dikirim')                           # belum 24 jam
         self.sql('UPDATE pesanan SET t_sampai=%s WHERE id=%s', (int(time.time() * 1000) - 25 * 3600000, oid))
-        d = sqlite_db(self.dbfile); services.sapu(d, paksa=True); d.close()
+        self.sapu()
         o = self.ambil(t, oid); self.assertEqual((o['status'], bool(o['otomatis'])), ('selesai', True))
         self.assertEqual(self.req('POST', '/ulasan', {'produkId': 3, 'rating': 5, 'teks': 'Selesai otomatis, ulasan boleh.'}, t)[0], 201)
 
@@ -1170,7 +1175,7 @@ class TestStrukturFrontend(Dasar):
     HALAMAN = ('landing', 'produk', 'bayar', 'customer', 'admin')
 
     def baca(self, *p):
-        if p[-1] == 'index.html': return open(os.path.join(ROOT, 'app', 'templates', p[0] + '.html'), encoding='utf-8').read()   # HTML = template Jinja
+        if p[-1] == 'index.html': return open(os.path.join(ROOT, 'app', 'web', 'templates', p[0] + '.html'), encoding='utf-8').read()   # HTML = template Jinja
         return open(os.path.join(ROOT, 'frontend', *p), encoding='utf-8').read()
 
     def test_tiap_halaman_punya_template_dan_js_tidak_menyimpan_markup_besar(self):
@@ -1239,6 +1244,145 @@ class TestStrukturFrontend(Dasar):
         self.assertNotIn('QRIS toko', self.baca('customer', 'script.js') + self.baca('customer', 'index.html'))
 
 
+class TestVoucher(Dasar):
+    """Voucher: admin membuat (persen/nominal, semua barang/satu produk), pembeli memakai saat checkout. Potongan, kuota, batas per akun,
+    periode, label promo di katalog, rincian tagihan Midtrans, dan kuota yang kembali saat pesanan batal."""
+    def setUp(self):
+        super().setUp()
+        self.adm, self.budi = self.login('admin', 'Admin12345'), self.login('budi_santoso', 'Budi12345')
+
+    def buat(self, **k):
+        return self.req('POST', '/admin/voucher', {'kode': 'HEMAT10', 'jenis': 'persen', 'nilai': 10, **k}, self.adm)
+
+    def keranjang(self, tok, *isi):
+        for pid, qty in isi: self.assertEqual(self.req('POST', '/keranjang', {'produkId': pid, 'qty': qty}, tok)[0], 201)
+
+    def cek(self, kode, tok=None): return self.req('POST', '/voucher/cek', {'kode': kode}, tok or self.budi)
+    def terpakai(self, kode): return self.sql('SELECT terpakai FROM voucher WHERE kode=%s', (kode,))[0]['terpakai']
+
+    def test_admin_kelola_voucher(self):
+        self.assertEqual(self.req('POST', '/admin/voucher', {'kode': 'X1X', 'jenis': 'persen', 'nilai': 5}, self.budi)[0], 403)
+        s, j = self.buat(kode='hemat10', maksDiskon=25000, minBelanja=100000); self.assertEqual(s, 201, j)
+        v = j['data']; self.assertEqual((v['kode'], v['status'], v['terpakai'], v['cakupan']), ('HEMAT10', 'aktif', 0, 'semua'))
+        self.assertEqual(v['ringkasan'], 'Diskon 10% (maks. Rp25.000) · min. belanja Rp100.000')
+        self.assertEqual(self.buat(kode='Hemat10')[0], 409)                                                  # kode unik (tanpa beda huruf besar/kecil)
+        self.assertEqual(self.buat(kode='LAIN', nilai=95)[0], 400)
+        self.assertEqual(self.buat(kode='LAIN', cakupan='produk')[0], 400)
+        self.assertEqual(self.buat(kode='LAIN', cakupan='produk', produkId=999)[0], 400)
+        s, j = self.req('PUT', f"/admin/voucher/{v['id']}", {'kode': 'HEMAT10', 'jenis': 'persen', 'nilai': 20}, self.adm)
+        self.assertEqual((s, j['data']['nilai'], j['data']['minBelanja']), (200, 20, 0))
+        log = self.sql("SELECT detail FROM log_audit WHERE aksi='voucher.ubah'")[0]['detail']; self.assertIn('"nilai": [10, 20]', log)
+        self.assertEqual([x['kode'] for x in self.req('GET', '/voucher')[1]['data']], ['HEMAT10'])
+        self.assertEqual(self.req('POST', f"/admin/voucher/{v['id']}/toggle", tok=self.adm)[1]['data'], {'aktif': False})
+        self.assertEqual(self.req('GET', '/voucher')[1]['data'], [])                                         # nonaktif: hilang dari daftar publik
+        self.assertEqual(self.req('GET', '/admin/voucher', tok=self.adm)[1]['data'][0]['status'], 'nonaktif')
+        self.assertEqual(self.req('DELETE', f"/admin/voucher/{v['id']}", tok=self.adm)[0], 200)
+        self.assertEqual(self.req('DELETE', f"/admin/voucher/{v['id']}", tok=self.adm)[0], 404)
+        self.assertEqual(self.req('GET', '/admin/voucher', tok=self.adm)[1]['data'], [])
+
+    def test_checkout_voucher_persen_semua_barang_dan_tagihan_midtrans(self):
+        self.buat(maksDiskon=25000, minBelanja=100000)
+        self.keranjang(self.budi, (3, 2), (12, 1))                                                           # 120.000 + 30.000
+        s, j = self.cek('hemat10'); self.assertEqual(s, 200, j)
+        self.assertEqual({k: j['data'][k] for k in ('kode', 'subtotal', 'diskon', 'total')}, {'kode': 'HEMAT10', 'subtotal': 150000, 'diskon': 15000, 'total': 135000})
+        self.assertEqual(self.terpakai('HEMAT10'), 0)                                                       # pratinjau tidak memakai kuota
+        s, j = self.req('POST', '/checkout', {**ALAMAT, 'voucher': ' hemat10 ', 'diskon': 999999}, self.budi)   # diskon dari klien diabaikan
+        self.assertEqual(s, 201, j); o = j['data']
+        self.assertEqual((o['subtotal'], o['diskon'], o['total'], o['voucher']), (150000, 15000, 135000, 'HEMAT10'))
+        self.assertEqual(self.terpakai('HEMAT10'), 1)
+        self.assertEqual(self.tagihan(o['id'], self.budi)[0], 200)
+        _, p = self.mid[-1]
+        self.assertEqual(p['transaction_details']['gross_amount'], 135000)
+        self.assertEqual(sum(i['price'] * i['quantity'] for i in p['item_details']), 135000)
+        self.assertIn({'id': 'VOUCHER', 'price': -15000, 'quantity': 1, 'name': 'Voucher HEMAT10'}, p['item_details'])
+        self.keranjang(self.budi, (3, 1))
+        s, j = self.cek('HEMAT10'); self.assertEqual((s, j['error']), (400, 'Kamu sudah memakai voucher ini.'))   # batas 1x per akun
+        self.assertEqual(self.req('POST', f"/pesanan/{o['id']}/batal", tok=self.budi)[0], 200)
+        self.assertEqual(self.terpakai('HEMAT10'), 0)                                                       # batal: kuota kembali
+        self.keranjang(self.budi, (3, 1))                                                                    # keranjang 2 x 60.000
+        self.assertEqual(self.cek('HEMAT10')[0], 200)                                                         # pesanan batal tidak dihitung
+
+    def test_voucher_khusus_produk_dan_min_belanja(self):
+        self.buat(kode='MONSTERA', jenis='nominal', nilai=20000, cakupan='produk', produkId=1)
+        self.buat(kode='BESAR', minBelanja=500000)
+        self.keranjang(self.budi, (3, 1))
+        s, j = self.cek('MONSTERA'); self.assertEqual(s, 400); self.assertIn('produk tertentu', j['error'])
+        s, j = self.cek('BESAR'); self.assertEqual((s, j['error']), (400, 'Minimal belanja Rp500.000 untuk memakai voucher ini.'))
+        self.keranjang(self.budi, (1, 1))
+        s, j = self.cek('MONSTERA'); self.assertEqual((j['data']['diskon'], j['data']['total']), (20000, 185000 + 60000 - 20000))
+
+    def test_kuota_habis_dan_checkout_gagal_tidak_memakai_kuota(self):
+        self.buat(kode='SATU', kuota=1)
+        siti = self.login('siti_aulia', 'Siti12345')
+        self.keranjang(siti, (2, 1))
+        from unittest import mock
+        from app.models import Produk
+        with mock.patch.object(Produk, 'ambil_stok', return_value=False):                                   # stok direbut pembeli lain SESUDAH kuota dipakai
+            self.assertEqual(self.req('POST', '/checkout', {**ALAMAT, 'voucher': 'SATU'}, siti)[0], 409)
+        self.assertEqual(self.terpakai('SATU'), 0)                                                          # rollback: kuota tidak terbuang
+        self.keranjang(self.budi, (3, 1))
+        self.assertEqual(self.req('POST', '/checkout', {**ALAMAT, 'voucher': 'SATU'}, self.budi)[0], 201)
+        n = self.sql('SELECT COUNT(*) AS n FROM pesanan')[0]['n']
+        s, j = self.req('POST', '/checkout', {**ALAMAT, 'voucher': 'SATU'}, siti)
+        self.assertEqual((s, j['error']), (400, 'Kuota voucher ini sudah habis.'))
+        self.assertEqual(self.sql('SELECT COUNT(*) AS n FROM pesanan')[0]['n'], n)                          # pesanan tidak dibuat
+        self.assertEqual(len(self.req('GET', '/keranjang', tok=siti)[1]['data']), 1)                         # keranjang utuh
+
+    def test_periode_status_dan_kode_salah(self):
+        jam = 3_600_000; sekarang = int(__import__('time').time() * 1000)
+        self.buat(kode='LAMA', mulai=sekarang - 3 * jam, berakhir=sekarang - jam)
+        self.buat(kode='NANTI', mulai=sekarang + jam)
+        self.assertEqual(self.buat(kode='TERBALIK', mulai=sekarang + 2 * jam, berakhir=sekarang + jam)[0], 400)
+        self.keranjang(self.budi, (3, 1))
+        self.assertEqual(self.cek('LAMA')[1]['error'], 'Voucher ini sudah kedaluwarsa.')
+        self.assertEqual(self.cek('NANTI')[1]['error'], 'Voucher ini belum mulai berlaku.')
+        for kode in ('TIDAKADA', '', 'x" OR 1=1 --', 'A' * 300):
+            self.assertEqual(self.cek(kode)[1]['error'], 'Kode voucher tidak ditemukan.', kode)
+        self.assertEqual(self.req('POST', '/checkout', {**ALAMAT, 'voucher': 'TIDAKADA'}, self.budi)[0], 400)
+        self.assertEqual(len(self.req('GET', '/keranjang', tok=self.budi)[1]['data']), 1)
+        self.assertEqual(self.req('POST', '/voucher/cek', {'kode': 'LAMA'}, self.adm)[0], 403)              # khusus customer
+        self.assertEqual(self.req('POST', '/voucher/cek', {'kode': 'LAMA'})[0], 401)
+
+    def test_tebak_kode_dibatasi_laju(self):
+        self.buat(kode='ASLI')
+        self.keranjang(self.budi, (3, 1))
+        for _ in range(30): self.assertEqual(self.cek('ASLI')[0], 200)                                       # kode benar berulang: tidak dihitung
+        for i in range(20): self.assertEqual(self.cek(f'TEBAK{i:03d}')[0], 400)
+        self.assertEqual(self.cek('TEBAK999')[0], 429)                                                       # tebakan beruntun ditahan
+        self.assertEqual(self.cek('ASLI')[0], 429)                                                           # setelah batas: kode benar pun ditolak (tak ada celah)
+        self.assertEqual(self.req('POST', '/checkout', {**ALAMAT, 'voucher': 'ASLI'}, self.budi)[0], 429)
+        siti = self.login('siti_aulia', 'Siti12345'); self.keranjang(siti, (3, 1))
+        self.assertEqual(self.cek('ASLI', siti)[0], 200)                                                    # akun lain tidak ikut terblokir
+
+    def test_label_promo_di_katalog(self):
+        self.buat(kode='MONSTERA15', nilai=15, cakupan='produk', produkId=1)
+        self.buat(kode='RAHASIA', nilai=50, publik=False)                                                   # tidak dipamerkan
+        self.buat(kode='SYARAT', nilai=30, minBelanja=1000000)                                              # bersyarat: tidak jadi label harga
+        p = self.req('GET', '/produk/1')[1]['data']
+        self.assertEqual({k: p['promo'][k] for k in ('kode', 'harga', 'hemat', 'persen')}, {'kode': 'MONSTERA15', 'harga': 157250, 'hemat': 27750, 'persen': 15})
+        self.assertEqual([v['kode'] for v in p['voucher']], ['MONSTERA15', 'SYARAT'])
+        semua = {x['id']: x for x in self.req('GET', '/produk')[1]['data']}
+        self.assertEqual(semua[1]['promo']['kode'], 'MONSTERA15'); self.assertIsNone(semua[2]['promo'])
+        self.assertNotIn('voucher', semua[1])                                                               # daftar rinci hanya di halaman detail
+        self.assertEqual([v['kode'] for v in self.req('GET', '/voucher')[1]['data']], ['MONSTERA15', 'SYARAT'])
+        self.assertNotIn('kuota', self.req('GET', '/voucher')[1]['data'][0])                                 # angka kuota tidak dibuka ke publik
+
+    def test_hapus_voucher_dan_produk_riwayat_tetap(self):
+        s, j = self.buat(kode='KAKTUS', jenis='nominal', nilai=10000, cakupan='produk', produkId=3)
+        self.keranjang(self.budi, (3, 1))
+        o = self.req('POST', '/checkout', {**ALAMAT, 'voucher': 'KAKTUS'}, self.budi)[1]['data']
+        self.assertEqual(self.req('DELETE', f"/admin/voucher/{j['data']['id']}", tok=self.adm)[0], 200)
+        o2 = self.req('GET', f"/pesanan/{o['id']}", tok=self.budi)[1]['data']
+        self.assertEqual((o2['voucher'], o2['diskon'], o2['total']), ('KAKTUS', 10000, 50000))              # salinan kode di riwayat
+        self.buat(kode='AGLO', cakupan='produk', produkId=5)
+        self.assertEqual(self.req('DELETE', '/admin/produk/5', tok=self.adm)[0], 200)
+        self.assertEqual(self.sql("SELECT COUNT(*) AS n FROM voucher WHERE kode='AGLO'")[0]['n'], 0)       # tidak berubah jadi voucher semua barang
+
+    def test_pesanan_lama_tanpa_voucher(self):
+        o = self.req('GET', '/pesanan/saya', tok=self.budi)[1]['data'][0]
+        self.assertEqual((o['subtotal'], o['diskon'], o['voucher']), (o['total'], 0, ''))
+
+
 class TestLapisanFlask(Dasar):
     """Perilaku lapisan Flask: galat selalu JSON, batas body, CORS preflight, IP di belakang proxy, rollback saat galat tak terduga."""
     def test_galat_http_selalu_json(self):
@@ -1281,8 +1425,8 @@ class TestLapisanFlask(Dasar):
         r = self.c.get('/api/produk', headers={'Origin': 'http://front.test'}); self.assertEqual(r.headers['Access-Control-Expose-Headers'], 'X-Token-Baru')
 
     def test_ip_klien_di_belakang_proxy(self):
-        app2 = create_app({'TESTING': True, 'JWT_SECRET': 'r' * 40, 'UPLOAD_DIR': self.up})
-        app2.add_url_rule('/_ip', 'uji_ip', lambda: dbmod.konteks().ip + '|' + __import__('flask').request.scheme)       # didaftarkan sebelum request pertama
+        app2 = create_app({'DB_URL': sqlite_url(self.dbfile), 'TESTING': True, 'JWT_SECRET': 'r' * 40, 'UPLOAD_DIR': self.up})
+        app2.add_url_rule('/_ip', 'uji_ip', lambda: konteks().ip + '|' + __import__('flask').request.scheme)       # didaftarkan sebelum request pertama
         c2 = TestClient(app2)
         def ip(xff, hops, **kw):
             config.cfg['PROXY_HOPS'] = hops
@@ -1294,7 +1438,7 @@ class TestLapisanFlask(Dasar):
         self.assertEqual(ip('1.1.1.1', 1, **{'X-Forwarded-Proto': 'https'}), '1.1.1.1|https')
 
     def test_galat_tak_terduga_json_500_dan_rollback(self):
-        import app.routes.customer as cm
+        import app.keranjang.routes as cm
         t = self.login('budi_santoso', 'Budi12345'); asli = cm.ok
         def rusak(*a, **k): raise RuntimeError('meledak')
         cm.ok = rusak                                       # `ker_add` sudah menjalankan INSERT keranjang saat ok() dipanggil
