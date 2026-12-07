@@ -9,7 +9,7 @@ services:
       DB_HOST: 192.168.30.10
       DB_PORT: 3306
       DB_NAME: pbl304_db
-      DB_USER: admin_dimas
+      DB_USER: ${DB_USER}
       DB_PASSWORD: ${DB_PASSWORD}
       JWT_SECRET: ${JWT_SECRET}
       PROXY_HOPS: 1
