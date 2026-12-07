@@ -4,13 +4,13 @@
    Archiero -> semua teks lainnya (isi, sub-judul, tombol, label, harga)       --font-body
    Berkas font ditaruh di frontend/shared/fonts/ (lihat fonts/README.md). Selama berkas belum ada, browser memakai fallback. */
 @font-face{font-family:"Decemberain";font-style:normal;font-weight:100 900;font-display:swap;
-  src:local("Decemberain Demo Regular"),local("Decemberain Demo"),local("Decemberain"),url("/shared/fonts/Decemberain.woff2") format("woff2"),url("/shared/fonts/Decemberain.ttf") format("truetype"),url("/shared/fonts/Decemberain.otf") format("opentype");
+  src:local("Decemberain Demo Regular"),local("Decemberain Demo"),local("Decemberain"),url("/shared/fonts/Decemberain.ttf") format("truetype");
   /* hanya huruf Latin + spasi: tanda baca & angka versi DEMO diganti logo watermark, jadi diserahkan ke Archiero */
   unicode-range:U+0020,U+0041-005A,U+0061-007A,U+00C0-024F}
 @font-face{font-family:"Haleeza";font-style:normal;font-weight:100 900;font-display:swap;
-  src:local("Haleeza"),url("/shared/fonts/Haleeza.woff2") format("woff2"),url("/shared/fonts/Haleeza.ttf") format("truetype"),url("/shared/fonts/Haleeza.otf") format("opentype")}
+  src:local("Haleeza"),url("/shared/fonts/Haleeza.otf") format("opentype")}
 @font-face{font-family:"Archiero";font-style:normal;font-weight:100 900;font-display:swap;
-  src:local("Archiero Bold"),local("Archiero"),url("/shared/fonts/Archiero.woff2") format("woff2"),url("/shared/fonts/Archiero.ttf") format("truetype"),url("/shared/fonts/Archiero.otf") format("opentype")}
+  src:local("Archiero Bold"),local("Archiero"),url("/shared/fonts/Archiero.ttf") format("truetype")}
 
 :root{
   --font-judul:"Decemberain","Archiero","Bodoni 72","Bodoni MT","Playfair Display",Georgia,serif;
