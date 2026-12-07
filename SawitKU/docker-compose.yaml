@@ -12,6 +12,11 @@ services:
       DB_USER: ${DB_USER}
       DB_PASSWORD: ${DB_PASSWORD}
       JWT_SECRET: ${JWT_SECRET}
+      SMTP_HOST: smtp.gmail.com
+      SMTP_PORT: 587
+      SMTP_MODE: starttls
+      SMTP_USER: ${SMTP_USER}
+      SMTP_PASSWORD: ${SMTP_PASSWORD}
       PROXY_HOPS: 1
       GUNICORN_CMD_ARGS: ${GUNICORN_CMD_ARGS:---workers 2 --threads 4 --timeout 60}
     volumes:
