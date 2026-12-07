@@ -1,0 +1,14 @@
+.git
+.env
+.jwt_secret
+*.db
+node_modules/
+logs/
+uploads/*
+!uploads/.gitkeep
+__pycache__/
+*.pyc
+.venv/
+.ruff_cache/
+.coverage
+coverage.xml
