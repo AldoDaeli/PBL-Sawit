@@ -18,6 +18,8 @@ services:
       SMTP_USER: ${SMTP_USER}
       SMTP_PASSWORD: ${SMTP_PASSWORD}
       PROXY_HOPS: 1
+      MIDTRANS_SERVER_KEY: ${MIDTRANS_SERVER_KEY}
+      MIDTRANS_PRODUKSI: ${MIDTRANS_PRODUKSI:-0}
       GUNICORN_CMD_ARGS: ${GUNICORN_CMD_ARGS:---workers 2 --threads 4 --timeout 60}
     volumes:
       - uploads:/srv/uploads
