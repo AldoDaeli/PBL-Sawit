@@ -14,7 +14,7 @@ permissions:
   actions: read
 
 env:
-  APP_URL: https://sawitku-id.pbl-304.my.id/
+  APP_URL: https://sawitku.pbl-304.my.id/
 
 jobs:
   cek:
