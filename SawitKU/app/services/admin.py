@@ -29,7 +29,7 @@ class DataProduk:
     @classmethod
     def dari_body(cls, b):
         nama = str(b.get('nama') or '').strip()
-        harga, stok = Validator.to_int(b.get('harga'), 'Harga tidak valid.'), Validator.to_int(b.get('stok'), 'Stok tidak valid.')
+        harga, stok = Validator.bulat(b.get('harga'), 'Harga tidak valid.'), Validator.bulat(b.get('stok'), 'Stok tidak valid.')
         if not 3 <= len(nama) <= 80: raise ApiError('Nama produk 3–80 karakter.')
         if b.get('kategori') not in KATEGORI: raise ApiError('Kategori tidak valid.')
         if not 1000 <= harga <= 100_000_000: raise ApiError('Harga tidak valid.')

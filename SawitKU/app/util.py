@@ -56,10 +56,33 @@ class UrlMedia:
     @classmethod
     def sah(cls, path): return isinstance(path, str) and bool(cls.POLA.match(path))
 
+    PRIVAT = ('bukti', 'terima')      # bukti bayar & foto terima: hanya dilayani dengan URL bertanda tangan berumur pendek
+
+    @staticmethod
+    def _tanda(path, exp):
+        from .services.keamanan import TokenJwt        # impor lambat: util.py tidak boleh bergantung ke lapisan layanan saat dimuat
+        kunci = hashlib.sha256(b'media:' + TokenJwt.rahasia().encode()).digest()
+        return hmac.new(kunci, f'{path}|{exp}'.encode(), hashlib.sha256).hexdigest()[:32]
+
+    @classmethod
+    def privat(cls, path): return isinstance(path, str) and path.split('/')[2:3] and path.split('/')[2] in cls.PRIVAT
+
+    @classmethod
+    def tanda_sah(cls, path, exp, tanda):
+        """True bila tanda tangan cocok (konstan-waktu) dan belum kedaluwarsa."""
+        try: exp = int(exp)
+        except (TypeError, ValueError): return False
+        return exp >= int(time.time()) and hmac.compare_digest(cls._tanda(path, exp), str(tanda or ''))
+
     @classmethod
     def keluar(cls, nilai):
-        """Path media relatif -> URL absolut (PUBLIC_BASE_URL); URL https eksternal dibiarkan."""
-        if nilai and cls.POLA.match(nilai): return cfg['PUBLIC_BASE_URL'] + nilai
+        """Path media relatif -> URL absolut (PUBLIC_BASE_URL); media privat ditambah ?e=<kedaluwarsa>&s=<tanda tangan>.
+        URL https eksternal dibiarkan. URL hanya sampai ke pihak yang berhak (API sudah memfilter pemilik pesanan / admin)."""
+        if nilai and cls.POLA.match(nilai):
+            if cls.privat(nilai):
+                exp = int(time.time()) + cfg['MEDIA_TTL_DETIK']
+                return f"{cfg['PUBLIC_BASE_URL']}{nilai}?e={exp}&s={cls._tanda(nilai, exp)}"
+            return cfg['PUBLIC_BASE_URL'] + nilai
         return nilai
 
 

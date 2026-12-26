@@ -2,7 +2,7 @@
 
 `Konfigurasi` adalah satu objek yang bisa dibaca sebagai atribut (`cfg.OTP_MENIT`) maupun kamus (`cfg['OTP_MENIT']`).
 `cfg` dipakai seluruh aplikasi; `muat()` mengisinya ulang (dipakai `create_app` dan tes)."""
-import os
+import os, re
 from collections.abc import MutableMapping
 
 from dotenv import load_dotenv
@@ -53,6 +53,13 @@ class Konfigurasi(MutableMapping):
             # Jumlah proxy tepercaya di depan aplikasi (mis. 1 untuk Nginx) agar IP klien benar. 0 = langsung tanpa proxy.
             'PROXY_HOPS': i('PROXY_HOPS', 0),
             'DEBUG': b('DEBUG'),
+            # Dokumentasi API (/api/docs, /api/openapi.json) membuka peta seluruh endpoint: hanya aktif bila API_DOCS=1 atau DEBUG=1.
+            'API_DOCS': b('API_DOCS') or b('DEBUG'),
+            # Host https yang boleh dipakai sebagai URL gambar produk (dipakai juga di CSP img-src). Kosong = hanya gambar unggahan.
+            # Bawaan memuat host gambar demo di seed; kosongkan di produksi dan unggah gambar langsung.
+            'GAMBAR_HOST_BOLEH': [h.strip().lower() for h in os.getenv('GAMBAR_HOST_BOLEH', 'loremflickr.com').split(',')
+                                  if re.fullmatch(r'[a-z0-9.-]{3,100}', h.strip().lower())],
+            'MEDIA_TTL_DETIK': i('MEDIA_TTL_DETIK', 3600),   # masa berlaku URL bertanda tangan untuk media privat (bukti bayar, foto terima)
             # ---- Sesi & JWT ----
             # Kosong = dibuat otomatis lalu disimpan di berkas .jwt_secret (lihat TokenJwt.rahasia).
             'JWT_SECRET': t('JWT_SECRET'),

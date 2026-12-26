@@ -40,3 +40,16 @@ bagian B adalah saran yang **sengaja tidak diubah** karena mengubah perilaku/ars
 - Frontend di Chrome sungguhan (Playwright) dengan API tiruan yang memakai aturan voucher asli: label promo katalog, detail produk, kelola voucher admin, pakai/lepas voucher di keranjang + checkout, rincian di halaman bayar — **6/6 lulus**, tanpa galat JavaScript.
 - Semua template Jinja dirender, pemeriksaan struktur frontend (id & template yang dipakai JS ada di HTML), `node --check`, `ruff`, `pyright`.
 - `tests/test_api.py` (135 tes lama + 10 tes baru: 9 voucher, 1 sapu) **belum dijalankan** di lingkungan pemeriksa karena SQLAlchemy tidak terpasang. Jalankan: `python -m unittest discover -s tests -v`.
+
+## Perbaikan setelah security review 17 Des 2026
+
+| Temuan | Perbaikan |
+|---|---|
+| M1 CSP lemah bila `npm run css` terlewat | Tailwind CDN + `unsafe-eval` hanya saat `DEBUG=1`. Produksi tanpa `app.css` tetap CSP ketat + log CRITICAL saat start (`PelayanAset.periksa_build`). Pemindahan JWT ke cookie HttpOnly **belum** dikerjakan (perubahan frontend + CSRF; lihat saran jangka panjang). |
+| L1 media privat tanpa otorisasi | `bukti`/`terima` hanya dilayani dengan URL bertanda tangan HMAC (`?e=&s=`, `MEDIA_TTL_DETIK`, terikat ke path, `Cache-Control: private, no-store`). URL hanya diberikan API ke pemilik pesanan / admin. |
+| L2 enumerasi email saat daftar | Email yang sudah ada dibalas sama seperti email baru; pemilik diberi tahu lewat email (dibatasi 1 per jeda OTP per alamat). Enumerasi *username* tetap ada (perlu untuk UX). |
+| L3 `/api/docs` publik | 404 kecuali `API_DOCS=1` / `DEBUG=1`. |
+| L4 GET publik menulis DB | `KatalogService.daftar` murni baca. Pekerjaan berkala: `python manage.py sapu [--ulang 60]` (sidecar `sapu` di docker-compose). |
+| L5 gambar produk eksternal | Host harus ada di `GAMBAR_HOST_BOLEH`; CSP `img-src` memakai daftar yang sama (+ host Midtrans) alih-alih `https:`. |
+| L6 limiter per-proses | `deploy/nginx.conf.example` (limit_req global). |
+| Minor | Harga/stok admin memakai `Validator.bulat` (pecahan ditolak). `style-src 'unsafe-inline'` dibiarkan. |

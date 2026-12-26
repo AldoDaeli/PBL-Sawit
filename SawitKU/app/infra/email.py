@@ -48,6 +48,15 @@ class PengirimEmail:
                         f"Jika kamu tidak merasa memintanya, abaikan email ini.\n\nSawitKu")
         self._kirim(m, f'{email} -> kode {kode} ({perihal})')
 
+    def kirim_info_sudah_terdaftar(self, email, username):
+        """Ada yang mencoba mendaftar dengan email yang sudah punya akun. Pemberitahuan ke pemilik (upaya terbaik; tanpa kode)."""
+        m = self._pesan(email, 'Ada percobaan mendaftar dengan email kamu di SawitKu',
+                        f"Halo {username},\n\nSeseorang baru saja mencoba mendaftar di SawitKu memakai email ini, padahal email ini sudah terhubung ke akun kamu "
+                        f"({username}).\n\nJika itu kamu, cukup masuk memakai akun yang ada atau pakai fitur lupa password. Jika bukan kamu, abaikan email ini; "
+                        f"tidak ada yang berubah pada akun kamu.\n\nSawitKu")
+        try: self._kirim(m, f'{email}: percobaan mendaftar dengan email yang sudah terdaftar')
+        except ApiError: pass
+
     def kirim_reset(self, email, username, kode):
         """Kode OTP untuk mengatur ulang password."""
         m = self._pesan(email, f'Kode reset password SawitKu: {kode}',

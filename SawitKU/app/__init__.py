@@ -56,5 +56,7 @@ def create_app(overrides=None):
 
     logging.basicConfig(level=logging.INFO)
     from .services.audit import JejakAudit
+    from .web.aset import PelayanAset
+    PelayanAset.periksa_build()                         # peringatan keras bila `npm run css` terlewat di produksi
     JejakAudit.siapkan(cfg)                             # berkas logs/aktivitas.log (masuk/keluar)
     return app

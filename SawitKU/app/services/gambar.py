@@ -1,6 +1,7 @@
 """Validasi & penyimpanan gambar. Semua gambar digambar ulang lewat Pillow: metadata dan muatan tersembunyi terbuang.
 Folder: produk (foto produk), bukti (bukti bayar), foto (foto profil), terima (foto barang yang diterima)."""
 import base64, io, os, re, secrets
+from urllib.parse import urlparse
 
 from PIL import Image, ImageOps
 from sqlalchemy import delete, select
@@ -91,5 +92,8 @@ class PenyimpanGambar(Layanan):
         if UrlMedia.sah(rel):
             if saat_ini and rel == saat_ini and rel.startswith(f'/media/{folder}/'): return rel
             raise ApiError('Gambar tidak valid (unggah ulang gambarnya).')
-        if boleh_url and self.URL_HTTPS.match(nilai): return nilai
+        if boleh_url and self.URL_HTTPS.match(nilai):
+            host = (urlparse(nilai).hostname or '').lower()
+            if host not in self.cfg['GAMBAR_HOST_BOLEH']: raise ApiError('Host gambar tidak diizinkan. Unggah gambarnya langsung.')
+            return nilai
         raise ApiError('Gambar tidak valid (gunakan URL https atau unggah gambar).' if boleh_url else 'Gambar tidak valid (unggah file JPG, PNG, atau WEBP).')

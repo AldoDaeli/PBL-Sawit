@@ -77,6 +77,17 @@ class AuthService(AkunDasar):
         p.username, p.hash = username, hash_sandi
         return p.terbitkan(email, KodeOtp.buat(), kirim_n)
 
+    def _daftar_email_ada(self, email):
+        """Email sudah terdaftar: balasan ke peminta SAMA dengan pendaftaran baru ("kode dikirim"); pemilik akun diberi tahu lewat email.
+        Dibatasi satu email per OTP_JEDA_DETIK per alamat agar tidak bisa dipakai membanjiri kotak masuk korban."""
+        jeda, laju = self.cfg['OTP_JEDA_DETIK'], self.kontainer.laju
+        if laju.penuh('daftar_ada', 1, jeda, email): raise TerlaluBanyak(f'Kode sudah dikirim. Tunggu {jeda} detik sebelum mencoba lagi.')
+        laju.catat('daftar_ada', jeda, email)
+        pemilik = self.pengguna_dari_email(email)
+        if pemilik: self.kontainer.email.kirim_info_sudah_terdaftar(email, pemilik.username)
+        self.audit.catat('auth.daftar_email_ada', None, 'email:' + email, {'email': email})
+        return self.info_otp(email)
+
     def daftar(self, b):
         """Validasi data, simpan sebagai pendaftaran tertunda, kirim kode OTP ke email. Akun BELUM dibuat."""
         self.batasi_laju('daftar', self.cfg['LAJU_DAFTAR'], 600)
@@ -85,7 +96,7 @@ class AuthService(AkunDasar):
         if not Validator.email_ok(email): raise ApiError('Format email tidak valid.')
         if not Validator.password_ok(pw): raise ApiError(PESAN_PASSWORD)
         if self.cari_username(username): raise Konflik('Username sudah dipakai.')
-        if self.cari_email(email): raise Konflik('Email sudah terdaftar.')
+        if self.cari_email(email): return self._daftar_email_ada(email)       # balasan sama persis dengan email baru: tidak membocorkan akun
         self.sesi.execute(delete(OtpDaftar).where(OtpDaftar.dibuat < now_ms() - 86_400_000))      # buang pendaftaran tertunda yang basi (>1 hari)
         p = self.sesi.get(OtpDaftar, email)
         if p and p.masih_dijeda():

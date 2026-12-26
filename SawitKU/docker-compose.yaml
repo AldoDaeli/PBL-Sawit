@@ -25,5 +25,21 @@ services:
       - uploads:/srv/uploads
     restart: always
 
+  # Pekerjaan berkala (pembatalan pesanan kedaluwarsa, buang sesi/log lama). GET /api/produk tidak lagi menulis ke DB.
+  sapu:
+    image: ghcr.io/aldodaeli/sawitku:latest
+    pull_policy: always
+    container_name: sawitku-sapu
+    command: ["python", "manage.py", "sapu", "--ulang", "60"]
+    environment:
+      DB_HOST: 192.168.30.10
+      DB_PORT: 3306
+      DB_NAME: pbl304_db
+      DB_USER: ${DB_USER}
+      DB_PASSWORD: ${DB_PASSWORD}
+      JWT_SECRET: ${JWT_SECRET}
+      LOG_DIR: ""
+    restart: always
+
 volumes:
   uploads:

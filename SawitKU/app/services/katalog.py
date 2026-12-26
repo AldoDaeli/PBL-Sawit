@@ -16,8 +16,7 @@ class KatalogService(Layanan):
     def kategori(self): return list(KATEGORI)
 
     def daftar(self):
-        from .pesanan import PesananService
-        self.lain(PesananService).sapu()          # pesanan kedaluwarsa dibatalkan dulu agar stok yang tampil akurat
+        # GET publik murni baca: pembatalan pesanan kedaluwarsa dikerjakan `python manage.py sapu` (terjadwal) dan jalur terautentikasi.
         baris = self.sesi.execute(Produk.dengan_jumlah_ulasan().order_by(Produk.id)).all()
         return self.lain(VoucherService).tempel_promo([p.ke_dict(n) for p, n in baris])
 
