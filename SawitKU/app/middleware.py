@@ -7,7 +7,7 @@ from werkzeug.exceptions import HTTPException
 
 from .config import cfg
 from .errors import ApiError
-from .konteks import mulai_konteks
+from .konteks import konteks
 from .web.aset import PelayanAset
 
 log = logging.getLogger('sawitku')
@@ -75,7 +75,7 @@ class PenangananRequest:
     # ---------------- Hook ----------------
     def sebelum(self):
         g.t0 = time.perf_counter()
-        mulai_konteks().ip = request.remote_addr or '?'
+        konteks().ip = request.remote_addr or '?'
         asal = request.headers.get('Origin')
         if request.method == 'OPTIONS' and asal and request.headers.get('Access-Control-Request-Method'):    # preflight CORS
             diminta = [x.strip().lower() for x in request.headers.get('Access-Control-Request-Headers', '').split(',') if x.strip()]
