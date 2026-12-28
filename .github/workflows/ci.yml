@@ -97,6 +97,7 @@ jobs:
       # always(): tetap jalan walau bandit menemukan sesuatu
       - name: pip-audit (dependency yang punya celah)
         if: always()
+        # CVE Pillow (ImageMath, tidak dipakai di SawitKU). Hapus pengecualian ini setelah naik ke Pillow 13.1
         run: pip-audit -r requirements.txt --ignore-vuln CVE-2026-137940
 
   secrets:
@@ -127,32 +128,30 @@ jobs:
   notify:
     name: Notifikasi Discord
     runs-on: ubuntu-latest
-    needs: [test, css]
-    # Jalan setelah tes selesai, berhasil maupun gagal (kecuali dibatalkan atau dari pull request)
+    needs: [test, lint, security, secrets, css]
+    # Jalan setelah semua job selesai, berhasil maupun gagal (kecuali dibatalkan atau dari pull request)
     if: ${{ always() && !cancelled() && github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || github.event_name == 'schedule') }}
-    # Job ini tidak checkout kode, jadi folder SawitKU tidak ada: pakai folder kerja bawaan
+    permissions:
+      contents: read
+      actions: read
+      checks: read
     defaults:
       run:
         working-directory: .
     env:
-      DISCORD_WEBHOOK: ${{ secrets.DISCORD_WEBHOOK_URL }}
-      ROLE_ID: ${{ secrets.DISCORD_ROLE_ID }}   # opsional: ID role Developer yang di-ping saat gagal
-      GAGAL: ${{ contains(needs.*.result, 'failure') }}
-      EVENT: ${{ github.event_name }}
-      PESAN_COMMIT: ${{ github.event.head_commit.message }}
+      DISCORD: ${{ secrets.DISCORD_WEBHOOK_URL }}
+      # Hanya job wajib yang membuat CI gagal. Lint dan scan yang merah tampil sebagai catatan (kuning)
+      GAGAL: ${{ needs.test.result == 'failure' || needs.css.result == 'failure' }}
     steps:
-      - name: Kirim pesan
-        if: env.DISCORD_WEBHOOK != ''
-        run: |
-          # Run terjadwal (tiap malam) yang sukses tidak perlu dikabari, supaya channel tidak berisik
-          if [ "$GAGAL" != "true" ] && [ "$EVENT" = "schedule" ]; then exit 0; fi
-          if [ "$GAGAL" = "true" ]; then ikon="❌"; hasil="gagal"; else ikon="✅"; hasil="berhasil"; fi
-          pesan="${ikon} CI ${hasil}: ${GITHUB_REPOSITORY} (${GITHUB_REF_NAME})"
-          pesan+=$'\n'"Oleh: ${GITHUB_ACTOR}"
-          [ -n "$PESAN_COMMIT" ] && pesan+=$'\n'"Commit: ${PESAN_COMMIT%%$'\n'*}"
-          pesan+=$'\n'"${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
-          # Ping role hanya saat GAGAL (kalau DISCORD_ROLE_ID diisi)
-          if [ "$GAGAL" = "true" ] && [ -n "$ROLE_ID" ]; then pesan="<@&${ROLE_ID}> ${pesan}"; fi
-          jq -n --arg c "$pesan" --arg r "$ROLE_ID" \
-            '{content: $c, allowed_mentions: {roles: (if $r == "" then [] else [$r] end)}}' \
-            | curl -sS -H "Content-Type: application/json" -d @- "$DISCORD_WEBHOOK"
+      - uses: actions/checkout@v4
+      # Run terjadwal (tiap malam) yang sukses tidak perlu dikabari, supaya channel tidak berisik
+      - name: Kirim ke Discord
+        if: env.DISCORD != '' && (env.GAGAL == 'true' || github.event_name != 'schedule')
+        continue-on-error: true      # Discord yang bermasalah jangan menahan deploy
+        run: bash .github/notif-discord.sh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NAMA: CI
+          COMMIT: ${{ github.sha }}
+          # Opsional: ID role yang di-ping saat gagal
+          PING: ${{ secrets.DISCORD_ROLE_ID && format('<@&{0}>', secrets.DISCORD_ROLE_ID) || '' }}
