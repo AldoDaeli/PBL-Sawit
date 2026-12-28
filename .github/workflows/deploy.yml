@@ -5,6 +5,11 @@ on:
     workflows: ["CI"]
     types: [completed]
     branches: [main]
+  workflow_dispatch:                # rollback manual, atau memasang ulang versi tertentu
+    inputs:
+      versi:
+        description: "Commit atau tag yang mau dipasang (harus pernah di-deploy), mis. 7849aa7"
+        required: true
 
 concurrency:
   group: deploy-production
@@ -12,26 +17,43 @@ concurrency:
 
 env:
   IMAGE: ghcr.io/aldodaeli/sawitku
-  COMMIT: ${{ github.event.workflow_run.head_sha }}
   APP_URL: https://sawitku.pbl-304.my.id/
+  PORTAINER_URL: ${{ secrets.PORTAINER_URL }}
 
 jobs:
   deploy:
-    # Hanya jalan kalau CI lolos, dipicu push ke main (bukan run terjadwal/manual)
+    # Otomatis: hanya kalau CI lolos dan dipicu push ke main. Manual: lewat tombol Run workflow
     if: >-
-      ${{ github.event.workflow_run.conclusion == 'success' &&
-          github.event.workflow_run.event == 'push' }}
+      ${{ github.event_name == 'workflow_dispatch' ||
+          (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push') }}
     runs-on: ubuntu-latest
     environment: production
     permissions:
       contents: read
       packages: write
+    outputs:
+      commit: ${{ steps.versi.outputs.commit }}
+      lama: ${{ steps.lama.outputs.commit }}
+      rollback: ${{ steps.rollback.outcome }}
+      migrasi: ${{ steps.web1.outputs.migrasi }}
+      cadangan: ${{ steps.web1.outputs.cadangan }}
 
     steps:
       - name: Checkout kode yang lolos CI
         uses: actions/checkout@v4
         with:
-          ref: ${{ env.COMMIT }}
+          ref: ${{ github.event.workflow_run.head_sha }}
+          fetch-depth: 0
+
+      - name: Tentukan versi
+        id: versi
+        env:
+          DIMINTA: ${{ inputs.versi }}
+        run: |
+          commit=$(git rev-parse --verify --end-of-options "${DIMINTA:-HEAD}^{commit}") \
+            || { echo "::error::Versi '$DIMINTA' tidak ditemukan di repo"; exit 1; }
+          echo "commit=$commit" >> "$GITHUB_OUTPUT"
+          echo "COMMIT=$commit" >> "$GITHUB_ENV"
 
       - name: Login ke GHCR
         uses: docker/login-action@v3
@@ -41,9 +63,11 @@ jobs:
           password: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Setup Buildx
+        if: github.event_name != 'workflow_dispatch'
         uses: docker/setup-buildx-action@v3
 
       - name: Build dan push image
+        if: github.event_name != 'workflow_dispatch'
         uses: docker/build-push-action@v6
         with:
           context: ./SawitKU
@@ -66,18 +90,43 @@ jobs:
           tags: tag:ci
           args: --accept-routes
 
+      - name: Pastikan image versi itu ada
+        run: docker manifest inspect "$IMAGE:$COMMIT" > /dev/null || { echo "::error::Image untuk $COMMIT tidak ada, versi ini belum pernah di-deploy"; exit 1; }
+
+      - name: Catat versi yang sedang jalan
+        id: lama
+        env:
+          PORTAINER_TOKEN: ${{ secrets.PORTAINER_TOKEN }}
+        run: |
+          lama=$(bash .github/deploy-portainer.sh --versi web-server-1)
+          echo "Sebelumnya: ${lama:-tidak diketahui}"
+          echo "commit=$lama" >> "$GITHUB_OUTPUT"
+
       # web-2 baru disentuh kalau web-1 sudah terbukti jalan
       - name: Deploy web-server-1
+        id: web1
         run: bash .github/deploy-portainer.sh web-server-1
         env:
-          PORTAINER_URL: ${{ secrets.PORTAINER_URL }}
           PORTAINER_TOKEN: ${{ secrets.PORTAINER_TOKEN }}
 
       - name: Deploy web-server-2
+        id: web2
         run: bash .github/deploy-portainer.sh web-server-2
         env:
-          PORTAINER_URL: ${{ secrets.PORTAINER_URL }}
           PORTAINER_TOKEN: ${{ secrets.PORTAINER_TOKEN }}
+
+      # Database tidak ikut dikembalikan (pesanan baru bisa hilang), jadi migrasi hanya boleh MENAMBAH tabel/kolom
+      - name: Rollback ke versi sebelumnya
+        id: rollback
+        if: ${{ failure() && steps.lama.outputs.commit != '' && steps.lama.outputs.commit != env.COMMIT && (steps.web1.outcome == 'failure' || steps.web2.outcome == 'failure') }}
+        env:
+          PORTAINER_TOKEN: ${{ secrets.PORTAINER_TOKEN }}
+          LAMA: ${{ steps.lama.outputs.commit }}
+          WEB2: ${{ steps.web2.outcome }}
+        run: |
+          export COMMIT=$LAMA
+          bash .github/deploy-portainer.sh web-server-1
+          if [ "$WEB2" = failure ]; then bash .github/deploy-portainer.sh web-server-2; fi
 
   notif:
     name: Notifikasi Discord
@@ -88,17 +137,46 @@ jobs:
       contents: read
       actions: read
       checks: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GAGAL: ${{ needs.deploy.result == 'failure' }}
+      COMMIT: ${{ needs.deploy.outputs.commit || github.sha }}
+      VERSI_LAMA: ${{ needs.deploy.outputs.lama }}
+      ROLLBACK: ${{ needs.deploy.outputs.rollback }}
+      MIGRASI: ${{ needs.deploy.outputs.migrasi }}
+      CADANGAN: ${{ needs.deploy.outputs.cadangan }}
+      MANUAL: ${{ github.event_name == 'workflow_dispatch' }}
+      OLEH: ${{ github.actor }}
+      # Opsional: ID role yang di-ping saat gagal
+      PING: ${{ secrets.DISCORD_ROLE_ID && format('<@&{0}>', secrets.DISCORD_ROLE_ID) || '' }}
+    # continue-on-error: Discord yang bermasalah jangan membuat deploy terlihat gagal.
+    # Webhook rollback/migrasi yang belum dibuat: alert-nya masuk ke channel Deployment
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ env.COMMIT }}
-      - name: Kirim ke Discord
-        continue-on-error: true      # Discord yang bermasalah jangan membuat deploy terlihat gagal
+          ref: ${{ github.event.workflow_run.head_sha }}
+      - name: Alert migrasi
+        if: env.MIGRASI != ''
+        continue-on-error: true
         run: bash .github/notif-discord.sh
         env:
-          GH_TOKEN: ${{ github.token }}
+          DISCORD: ${{ secrets.DISCORD_WEBHOOK_MIGRASI || secrets.DISCORD_WEBHOOK_DEPLOY }}
+          NAMA: Migrasi
+          JENIS: migrasi
+      - name: Alert rollback
+        if: env.MANUAL == 'true' || env.ROLLBACK == 'success' || env.ROLLBACK == 'failure'
+        continue-on-error: true
+        run: bash .github/notif-discord.sh
+        env:
+          DISCORD: ${{ secrets.DISCORD_WEBHOOK_ROLLBACK || secrets.DISCORD_WEBHOOK_DEPLOY }}
+          NAMA: Rollback
+          JENIS: rollback
+      - name: Alert deploy
+        if: env.MANUAL != 'true'
+        continue-on-error: true
+        run: bash .github/notif-discord.sh
+        env:
           DISCORD: ${{ secrets.DISCORD_WEBHOOK_DEPLOY }}
           NAMA: Deploy
-          GAGAL: ${{ needs.deploy.result == 'failure' }}
-          LANGKAH: ^(Build|Deploy)
-          SITUS: ${{ env.APP_URL }}
+          LANGKAH: ^(Build|Deploy|Rollback)
+          SITUS: https://sawitku.pbl-304.my.id/
