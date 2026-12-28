@@ -20,36 +20,50 @@ bagian B adalah saran yang **sengaja tidak diubah** karena mengubah perilaku/ars
 | 11 | Smell (dokumen) | Daftar isi README menunjuk 7 bagian yang tidak ada; jumlah blueprint salah. | Diperbarui. |
 | 12 | Kebersihan | Zip berisi folder `__pycache__/*.pyc` (sudah di `.gitignore` tetapi ikut terkirim). | Tidak disertakan. |
 
+### Perbaikan 26 Des 2026
+
+| # | Tingkat | Temuan | Perbaikan |
+|---|---|---|---|
+| 13 | **Sedang** | Username/email yang diakhiri newline lolos validasi, jadi siapa pun bisa mendaftar sebagai `"admin\n"` yang tampil sebagai **admin** di ulasan. | `fullmatch` di `Validator`. |
+| 14 | Rendah | Bukti bayar & foto terima bisa dibuka siapa pun yang punya URL-nya, selamanya. | URL bertanda tangan (`UrlMedia`, berlaku `MEDIA_TTL_DETIK`), `Cache-Control: no-store`. |
+| 15 | Rendah | Pendaftaran dan ganti email membocorkan email mana yang punya akun. | Respons selalu sama; pemilik email diberi tahu lewat email, kode tidak dikirim. "Username sudah dipakai" tetap ada karena username memang tampil di ulasan. |
+| 16 | Rendah | `/api/docs` dan `/api/openapi.json` publik. | 404 kecuali `API_DOCS=1` (atau `DEBUG=1`). |
+| 17 | Rendah | Foto produk bisa diisi link luar (pelacakan pengunjung, gambar bisa berubah/hilang). | Hanya unggahan. Produk lama yang masih memakai link tetap bisa diedit dan tampil selama host-nya ada di `GAMBAR_HOST_BOLEH` (CSP `img-src`). |
+| 18 | Rendah | Harga/stok/jumlah pecahan dibulatkan diam-diam. | `Validator.to_int` dihapus, semua memakai `Validator.bulat`. |
+
+### Audit ulang + perampingan (ponytail), diuji juga di MariaDB 10.11
+
+| # | Tingkat | Temuan | Perbaikan |
+|---|---|---|---|
+| 19 | **Sedang** | Tebakan OTP yang dikirim serentak tidak terhitung semua (12 tebakan tercatat 4), jadi batas 5 kali salah bisa dilewati. | Baris OTP dikunci (`FOR UPDATE`) dan pemeriksaannya disatukan di `AkunDasar.periksa_kode`. |
+| 20 | **Sedang** | Login gagal serentak memicu deadlock MariaDB: respons 500 dan hitungan anti brute force hilang. | `PembatasLogin.catat_gagal` membuat barisnya lebih dulu; `kunci_baris` selalu membaca isi terbaru. |
+| 21 | **Sedang (bug bisnis)** | Admin menyimpan form produk yang sudah lama terbuka: stok kembali ke angka lama, penjualan sejak itu hilang (oversell). | Stok hanya dikirim bila diubah admin. |
+| 22 | Sedang | Lupa password membocorkan email terdaftar lewat lama respons (menunggu SMTP vs langsung). | Email reset & pemberitahuan dikirim di thread latar. |
+| 23 | Rendah | Klik ganda "Daftar" memicu deadlock (500), karena tiap pendaftaran membersihkan seluruh tabel OTP. | Pembersihan dipindah ke `sapu()`; permintaan ganda menjadi 409. |
+| 24 | Rendah | Email `x,korban@mail.com` diterima dan dikirim SMTP ke dua alamat. | Tanda baca daftar alamat ditolak `Validator.email_ok`. |
+| 25 | Rendah | Galat saat admin menyetujui pembayaran / pembeli mengulas tidak muncul di layar. | `await` yang hilang di `script.js`. |
+| 26 | Rendah | Klik ganda "tambah keranjang" serentak: sukses tetapi jumlahnya kurang. | Penjumlahan dilakukan database. |
+| 27 | Rampingkan | 23 kelas schema tanpa isi, `KATEGORI` ganda di JS, tema Tailwind ganda, fungsi & template dashboard dobel, cek "sudah diulas" satu request per produk, ikon/CSS/berkas mati. | Digabung atau dihapus. Tampilan sama (dibandingkan per piksel). |
+| 28 | Rendah | `GET /api/produk` publik menulis ke database. | `python manage.py sapu [--ulang 60]`, dijalankan container `sapu` di docker-compose; satu koneksi database dipakai terus. |
+| 29 | Rendah | Produksi tanpa `npm run css` diam-diam memakai Tailwind CDN. | CSP tetap ketat + log CRITICAL saat start (`PelayanAset.periksa_build`). |
+
+`TestHakAkses` memeriksa semua endpoint: tanpa login 401, salah peran 403. Endpoint baru yang lupa `@wajib` langsung menggagalkan tes.
+
 ## B. Saran (belum diubah)
 
 | Tingkat | Temuan | Saran |
 |---|---|---|
-| Sedang | Token JWT disimpan di `localStorage`; satu XSS saja cukup untuk mencurinya. CSP sudah ketat **kecuali** selama Tailwind CDN dipakai (`'unsafe-eval'` + skrip pihak ketiga). | Di produksi wajib `npm run css` (CDN & `unsafe-eval` otomatis hilang). Jangka panjang: cookie `HttpOnly; SameSite=Strict`. |
-| Rendah | Enumerasi akun lewat pendaftaran: respons "Username sudah dipakai" / "Email sudah terdaftar" membocorkan akun mana yang ada (padahal fitur lupa password sudah anti-enumerasi). | Untuk email: selalu balas "kode dikirim", lalu kirim email "akun sudah ada" ke pemiliknya. |
-| Rendah | Bukti bayar & foto terima di `/media/bukti/...` bisa dibuka siapa pun yang tahu URL-nya (nama acak 128-bit, jadi tidak bisa ditebak, tetapi bisa bocor lewat tangkapan layar/riwayat). | URL bertanda tangan berumur pendek untuk folder `bukti` dan `terima`. |
-| Rendah | `/api/docs` dan `/api/openapi.json` publik: memperlihatkan daftar endpoint admin. | Batasi ke admin atau matikan di produksi. |
-| Rendah | `Validator.to_int` diam-diam membulatkan pecahan (`"1500.9"` → 1500) untuk harga/stok. | Pakai `Validator.bulat` (baru, ketat) seperti pada voucher. |
-| Smell | `GET /api/produk` menjalankan `sapu()` yang **menulis** ke database (membatalkan pesanan, menghapus sesi/log). Efek samping pada GET publik. | Jadikan perintah terjadwal (`cron` / `flask sapu`). |
-| Smell | Konfigurasi ganda: `CFG` (SESI_MENIT, dll.) dan `KATEGORI` di `core.js` harus sama dengan `.env`/`config.py`. Bila `.env` diubah, timer logout di browser tidak ikut. | Sisipkan dari server (template Jinja / `GET /api/kategori` yang sudah ada). |
-| Smell | Dashboard admin mengambil **semua** pesanan tanpa paginasi; daftar pesanan customer memanggil `sudahUlas` sekali per produk (N request). | Paginasi + satu endpoint "produk yang sudah saya ulas". |
-| Info | Pembatas laju disimpan di memori proses (N worker = N× batas). | Sudah didokumentasikan; tambah `limit_req` di Nginx. |
+| Sedang | Token JWT disimpan di `localStorage`; satu XSS saja cukup untuk mencurinya. CSP di produksi sudah ketat: Tailwind CDN + `unsafe-eval` hanya saat `DEBUG=1`. | Jangka panjang: cookie `HttpOnly; SameSite=Strict`. |
+| Smell | `CFG` di `core.js` (SESI_MENIT, AUTO_TERIMA_JAM, MAKS_MB) harus sama dengan `.env`. | Samakan manual bila `.env` diubah. |
+| Smell | Dashboard admin mengambil **semua** pesanan tanpa paginasi. | Paginasi bila pesanan sudah ribuan. |
+| Rendah | Kontainer berjalan sebagai root (`Dockerfile` tanpa `USER`). | Tambah pengguna biasa; pastikan volume `uploads` dan folder `logs` bisa ditulis. |
+| Rendah | Akun bisa sengaja diblokir orang lain dengan 5 login salah (username tampil di ulasan). | Pantau `auth.gagal`; pertimbangkan 2FA untuk admin. |
+| Info | Pembatas laju disimpan di memori proses (N worker = N× batas). | `limit_req` di Nginx, contoh di `deploy/nginx.conf.example`. |
+| Info | Pillow 13.0.0: CVE-2026-137940 (`ImageMath`, tidak dipakai di sini), perbaikan di 13.1.0. | Naikkan versi begitu 13.1.0 rilis; sampai saat itu pip-audit merah. |
 
 ## C. Pengujian yang dijalankan
 
 - `tests/test_diskon.py`: 18 tes aturan voucher & pembatas laju (tanpa database) — **lulus**.
 - Frontend di Chrome sungguhan (Playwright) dengan API tiruan yang memakai aturan voucher asli: label promo katalog, detail produk, kelola voucher admin, pakai/lepas voucher di keranjang + checkout, rincian di halaman bayar — **6/6 lulus**, tanpa galat JavaScript.
 - Semua template Jinja dirender, pemeriksaan struktur frontend (id & template yang dipakai JS ada di HTML), `node --check`, `ruff`, `pyright`.
-- `tests/test_api.py` (135 tes lama + 10 tes baru: 9 voucher, 1 sapu) **belum dijalankan** di lingkungan pemeriksa karena SQLAlchemy tidak terpasang. Jalankan: `python -m unittest discover -s tests -v`.
-
-## Perbaikan setelah security review 17 Des 2026
-
-| Temuan | Perbaikan |
-|---|---|
-| M1 CSP lemah bila `npm run css` terlewat | Tailwind CDN + `unsafe-eval` hanya saat `DEBUG=1`. Produksi tanpa `app.css` tetap CSP ketat + log CRITICAL saat start (`PelayanAset.periksa_build`). Pemindahan JWT ke cookie HttpOnly **belum** dikerjakan (perubahan frontend + CSRF; lihat saran jangka panjang). |
-| L1 media privat tanpa otorisasi | `bukti`/`terima` hanya dilayani dengan URL bertanda tangan HMAC (`?e=&s=`, `MEDIA_TTL_DETIK`, terikat ke path, `Cache-Control: private, no-store`). URL hanya diberikan API ke pemilik pesanan / admin. |
-| L2 enumerasi email saat daftar | Email yang sudah ada dibalas sama seperti email baru; pemilik diberi tahu lewat email (dibatasi 1 per jeda OTP per alamat). Enumerasi *username* tetap ada (perlu untuk UX). |
-| L3 `/api/docs` publik | 404 kecuali `API_DOCS=1` / `DEBUG=1`. |
-| L4 GET publik menulis DB | `KatalogService.daftar` murni baca. Pekerjaan berkala: `python manage.py sapu [--ulang 60]` (sidecar `sapu` di docker-compose). |
-| L5 gambar produk eksternal | Host harus ada di `GAMBAR_HOST_BOLEH`; CSP `img-src` memakai daftar yang sama (+ host Midtrans) alih-alih `https:`. |
-| L6 limiter per-proses | `deploy/nginx.conf.example` (limit_req global). |
-| Minor | Harga/stok admin memakai `Validator.bulat` (pecahan ditolak). `style-src 'unsafe-inline'` dibiarkan. |
+- Seluruh tes (`python -m unittest discover -s tests`, SQLite): **152 lulus**; `test_api.py` juga lulus di MariaDB 10.11 (26 Des 2026).
