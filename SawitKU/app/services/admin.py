@@ -5,7 +5,7 @@ from sqlalchemy import func, or_, select
 from sqlalchemy.orm import joinedload, selectinload
 
 from ..config import KATEGORI
-from ..errors import ApiError, Konflik, TidakDitemukan
+from ..errors import ApiError, Konflik
 from ..models import LogAudit, Pengguna, PesanKontak, Produk, Ulasan, UlasanBalas
 from ..util import now_ms
 from ..validator import Validator
@@ -61,7 +61,7 @@ class AdminProdukService(Layanan):
 
     def buat(self, adm, b):
         d = DataProduk.dari_body(b.data())
-        if not b.gambar: raise ApiError('Foto produk wajib (URL https atau unggah gambar).')
+        if not b.gambar: raise ApiError('Foto produk wajib diunggah.')
         p = Produk(terjual=0, rating=0, dibuat=now_ms(), gambar=self.lain(PenyimpanGambar).selesaikan(b.gambar, 'produk'))
         d.terapkan(p)
         self.sesi.add(p)
@@ -71,9 +71,10 @@ class AdminProdukService(Layanan):
         return self.lain(KatalogService).detail(p.id)
 
     def ubah(self, adm, pid, b):
-        p = self.kunci_baris(Produk, Produk.id == pid)
-        if not p: raise TidakDitemukan('Produk tidak ditemukan.')
-        d = DataProduk.dari_body(b.data())
+        p = self.kunci_baris(Produk, Produk.id == pid, pesan='Produk tidak ditemukan.')
+        isi = b.data()
+        if isi.get('stok') is None: isi['stok'] = p.stok      # stok tidak diubah admin: jangan timpa penjualan sejak form dibuka
+        d = DataProduk.dari_body(isi)
         lama = {k: getattr(p, k) for k in ('nama', 'kategori', 'harga', 'stok', 'deskripsi', 'spesifikasi', 'gambar')}
         lama_bs = bool(p.best_seller)
         gambar = self.lain(PenyimpanGambar).selesaikan(b.gambar, 'produk', saat_ini=lama['gambar']) if b.gambar else lama['gambar']
@@ -94,8 +95,7 @@ class AdminProdukService(Layanan):
         return self.lain(KatalogService).detail(pid)
 
     def hapus(self, adm, pid):
-        p = self.sesi.get(Produk, pid)
-        if not p: raise TidakDitemukan('Produk tidak ditemukan.')
+        p = self.ambil(Produk, pid, 'Produk tidak ditemukan.')
         self.audit.catat('produk.hapus', adm, f'produk#{pid}', {'nama': p.nama, 'kategori': p.kategori, 'harga': p.harga, 'stok_terakhir': p.stok})
         gambar = p.gambar
         self.sesi.delete(p)       # keranjang/favorit/ulasan ikut terhapus (ON DELETE CASCADE); riwayat pesanan tetap (salinan item)
@@ -110,8 +110,7 @@ class AdminService(Layanan):
         return [u.ke_dict() for u in self.sesi.scalars(select(Pengguna).where(Pengguna.peran == Pengguna.CUSTOMER).order_by(Pengguna.id)).all()]
 
     def toggle_pengguna(self, adm, uid):
-        u = self.kunci_baris(Pengguna, Pengguna.id == uid, Pengguna.peran == Pengguna.CUSTOMER)
-        if not u: raise TidakDitemukan('Akun tidak dapat diubah.')
+        u = self.kunci_baris(Pengguna, Pengguna.id == uid, Pengguna.peran == Pengguna.CUSTOMER, pesan='Akun tidak dapat diubah.')
         u.aktif = not u.aktif
         if not u.aktif: self.lain(ManajerSesi).cabut_semua(uid)        # akun dinonaktifkan -> langsung keluar
         self.audit.catat('pengguna.aktifkan' if u.aktif else 'pengguna.nonaktifkan', adm, f'pengguna#{uid}',
@@ -128,8 +127,7 @@ class AdminService(Layanan):
         """Balasan pertama admin disimpan di ulasan (boleh diubah selama pelanggan belum membalas).
         Setelah pelanggan membalas, balasan admin berikutnya ditambahkan sebagai percakapan lanjutan."""
         teks = str(b.teks or '').strip()
-        r = self.kunci_baris(Ulasan, Ulasan.id == rid)
-        if not r: raise TidakDitemukan('Ulasan tidak ditemukan.')
+        r = self.kunci_baris(Ulasan, Ulasan.id == rid, pesan='Ulasan tidak ditemukan.')
         if not 3 <= len(teks) <= 300: raise ApiError('Komentar 3–300 karakter.')
         ubah = bool(not r.lanjutan and r.balasan_teks)
         if not r.lanjutan: r.balasan_teks, r.balasan_dibuat = teks, now_ms()
