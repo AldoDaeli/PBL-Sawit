@@ -1,6 +1,7 @@
 """Alat kecil tanpa ketergantungan ke database: waktu, sandi, kode OTP, URL media, JSON aman, dan penormal teks."""
 import hashlib, hmac, json, re, secrets, time
 
+from itsdangerous import BadSignature, TimestampSigner
 from werkzeug.security import check_password_hash, generate_password_hash
 
 from .config import cfg
@@ -52,6 +53,12 @@ class KodeOtp:
 class UrlMedia:
     """Path media relatif (`/media/<folder>/<nama>.jpg`) <-> URL yang dikirim ke klien."""
     POLA = re.compile(r'^/media/(produk|bukti|foto|terima)/[0-9a-f]{32}\.jpg$')
+    PRIVAT = ('bukti', 'terima')      # bukti bayar & foto terima: hanya dilayani dengan URL bertanda tangan (berlaku MEDIA_TTL_DETIK)
+
+    @staticmethod
+    def _penanda():
+        from .services.keamanan import TokenJwt         # di dalam fungsi: keamanan.py mengimpor modul ini
+        return TimestampSigner(TokenJwt.rahasia(), salt='media')
 
     @classmethod
     def sah(cls, path): return isinstance(path, str) and bool(cls.POLA.match(path))
@@ -59,8 +66,14 @@ class UrlMedia:
     @classmethod
     def keluar(cls, nilai):
         """Path media relatif -> URL absolut (PUBLIC_BASE_URL); URL https eksternal dibiarkan."""
-        if nilai and cls.POLA.match(nilai): return cfg['PUBLIC_BASE_URL'] + nilai
-        return nilai
+        if not cls.sah(nilai): return nilai
+        izin = '?t=' + cls._penanda().sign(nilai).decode()[len(nilai) + 1:] if nilai.split('/')[2] in cls.PRIVAT else ''
+        return cfg['PUBLIC_BASE_URL'] + nilai + izin
+
+    @classmethod
+    def izin_sah(cls, path, izin):
+        try: return bool(cls._penanda().unsign(f'{path}.{izin}', max_age=cfg['MEDIA_TTL_DETIK']))
+        except BadSignature: return False               # termasuk kedaluwarsa
 
 
 class Teks:

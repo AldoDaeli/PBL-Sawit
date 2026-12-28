@@ -4,7 +4,7 @@ Alur aman: pembeli membayar ke QR/VA Midtrans, lalu WAJIB mengunggah bukti; admi
 sebelum menyetujui. Webhook/cek status Midtrans hanya mencatat status (bahan verifikasi), tidak pernah menyetujui pesanan."""
 import json, logging, secrets
 
-from ..errors import ApiError, Konflik, LayananTakTersedia, Terlarang, TidakDitemukan
+from ..errors import ApiError, Konflik, LayananTakTersedia, Terlarang
 from ..models import Pesanan
 from ..util import now_ms
 from .dasar import Layanan
@@ -48,11 +48,11 @@ class PembayaranService(Layanan):
 
     def cek(self, u, oid):
         o = self.lain(PesananService).milik(oid, u.id)
-        self._sinkron(o)
+        self.sinkron(o)
         self.audit.catat('pembayaran.cek', u, f'pesanan#{oid}', {'status_midtrans': o.midtrans_status or '-'})
         return o.ke_dict()
 
-    def _sinkron(self, o):
+    def sinkron(self, o):
         """Ambil status terbaru dari Midtrans dan catat (tanpa mengubah status pesanan)."""
         if not (self.midtrans.aktif and o.midtrans_id): return
         d = self.midtrans.status(o.midtrans_id)
@@ -90,9 +90,8 @@ class PembayaranService(Layanan):
                              {'order_id': str(d.get('order_id')), 'status': str(d.get('transaction_status')), 'total': o.total}, peran='sistem')
 
     def admin_cek(self, adm, oid):
-        o = self.kunci_baris(Pesanan, Pesanan.id == oid)
-        if not o: raise TidakDitemukan('Pesanan tidak ditemukan.')
+        o = self.kunci_baris(Pesanan, Pesanan.id == oid, pesan='Pesanan tidak ditemukan.')
         if not o.midtrans_id: raise Konflik('Pesanan ini belum punya tagihan Midtrans.')
-        self._sinkron(o)
+        self.sinkron(o)
         self.audit.catat('pembayaran.cek_admin', adm, f'pesanan#{oid}', {'status_midtrans': o.midtrans_status or '-'})
         return o.ke_dict()

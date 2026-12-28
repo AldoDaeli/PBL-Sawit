@@ -105,22 +105,21 @@ const Chat = (() => {
       sibuk = false; btn.disabled = false; ta.focus();
     });
     muatAwal();
-    return { hentikan, fokus: () => ta.focus() };
+    return { hentikan };
   }
 
   /* Lencana jumlah pesan belum dibaca pada item menu (.nav-item[data-sec=...]). Polling jarang & berhenti saat tab tersembunyi. */
-  function lencana(sec, ambil, ms = 20000) {
-    const a = document.querySelector(`.nav-item[data-sec="${sec}"]`); let berhenti = false, t = null;
-    const tampil = n => { let p = a.querySelector('.pin'); if (!n) return p && p.remove(); if (!p) { p = el('span', 'pin'); a.append(p); } p.textContent = n > 99 ? '99+' : n; };
+  function lencana(sec, ambil) {
+    let t = null;
     const putar = async () => {
-      clearTimeout(t); if (berhenti) return;
-      if (!document.hidden) { try { tampil((await ambil()).belum); } catch (x) { if (x.status === 401 || x.status === 403) return; } }
-      t = setTimeout(putar, document.hidden ? 60000 : ms);
+      clearTimeout(t);
+      if (!document.hidden) { try { Dash.pin(sec, (await ambil()).belum); } catch (x) { if (x.status === 401 || x.status === 403) return; } }
+      t = setTimeout(putar, document.hidden ? 60000 : 20000);
     };
     document.addEventListener('visibilitychange', () => { if (!document.hidden) putar(); });
     putar();
-    return { segarkan: putar, hentikan() { berhenti = true; clearTimeout(t); } };
+    return { segarkan: putar };
   }
 
-  return { pasang, lencana, el, jam };
+  return { pasang, lencana };
 })();

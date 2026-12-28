@@ -32,14 +32,8 @@ class Konteks:
             self._sesi = None
 
 
-def mulai_konteks():
-    """Dipanggil di awal request (before_request): siapkan konteks baru di `g`."""
-    k = g._sk = Konteks(kontainer().basis)
-    return k
-
-
 def konteks():
-    """Konteks request aktif (dibuat bila belum ada, mis. di CLI atau skrip yang berjalan dalam `app.app_context()`)."""
+    """Konteks request aktif (dibuat bila belum ada: awal request, CLI, atau skrip yang berjalan dalam `app.app_context()`)."""
     k = g.get('_sk')
     if k is None: k = g._sk = Konteks(kontainer().basis)
     return k

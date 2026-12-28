@@ -6,11 +6,11 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from ..diskon import AturanVoucher
 from ..util import now_ms
-from .dasar import ModelDasar, tabel
+from .dasar import Base, tabel
 from .katalog import Produk
 
 
-class Voucher(ModelDasar):
+class Voucher(Base):
     """Kode voucher. Kuota dipakai lewat UPDATE atomik (aman dari balapan) dan dikembalikan bila pesanannya batal."""
     __tablename__ = 'voucher'
     __table_args__ = tabel(CheckConstraint("jenis IN ('persen','nominal')", name='ck_voucher_jenis'),

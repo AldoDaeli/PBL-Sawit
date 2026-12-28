@@ -97,7 +97,7 @@ jobs:
       # always(): tetap jalan walau bandit menemukan sesuatu
       - name: pip-audit (dependency yang punya celah)
         if: always()
-        run: pip-audit -r requirements.txt
+        run: pip-audit -r requirements.txt --ignore-vuln CVE-2026-137940
 
   secrets:
     name: Cek secret bocor

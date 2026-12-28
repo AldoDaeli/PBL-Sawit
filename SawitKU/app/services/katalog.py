@@ -1,6 +1,5 @@
 """Katalog dan belanja: produk, favorit, keranjang, ulasan, dan formulir kontak."""
 from sqlalchemy import delete, select
-from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import joinedload, selectinload
 
 from ..config import KATEGORI, JENIS_KONTAK
@@ -16,8 +15,7 @@ class KatalogService(Layanan):
     def kategori(self): return list(KATEGORI)
 
     def daftar(self):
-        from .pesanan import PesananService
-        self.lain(PesananService).sapu()          # pesanan kedaluwarsa dibatalkan dulu agar stok yang tampil akurat
+        # GET publik murni baca: pembatalan pesanan kedaluwarsa dikerjakan `python manage.py sapu` (terjadwal) dan jalur terautentikasi.
         baris = self.sesi.execute(Produk.dengan_jumlah_ulasan().order_by(Produk.id)).all()
         return self.lain(VoucherService).tempel_promo([p.ke_dict(n) for p, n in baris])
 
@@ -61,20 +59,20 @@ class KeranjangService(Layanan):
         return [r.ke_dict() for r in rows]
 
     def tambah(self, u, b):
-        pid, qty = Validator.to_int(b.produkId, 'Data produk tidak valid.'), Validator.to_int(b.qty, 'Data produk tidak valid.')
+        pid, qty = Validator.bulat(b.produkId, 'Data produk tidak valid.'), Validator.bulat(1 if b.qty is None else b.qty, 'Data produk tidak valid.')
         p = self.sesi.get(Produk, pid)
         if not p or qty <= 0: raise ApiError('Data produk tidak valid.')
         c = self.sesi.get(Keranjang, (u.id, pid))
         n = (c.qty if c else 0) + qty
         if n > p.stok: raise Konflik(f'Stok hanya tersisa {p.stok}.')
-        if c: c.qty = n
+        if c: c.qty = Keranjang.qty + qty                 # dihitung database: klik ganda serentak tidak saling menimpa
         else:
             self.sesi.add(Keranjang(user_id=u.id, produk_id=pid, qty=n))
             self._flush_unik('Permintaan ganda, coba lagi.')
         self.audit.catat('keranjang.tambah', u, f'produk#{pid}', {'produk': p.nama, 'ditambah': qty, 'qty_di_keranjang': n})
 
     def ubah(self, u, pid, b):
-        qty = Validator.to_int(b.qty, 'Jumlah tidak valid.')
+        qty = Validator.bulat(b.qty, 'Jumlah tidak valid.')
         p = self.sesi.get(Produk, pid)
         if not p or qty < 1 or qty > p.stok: raise ApiError(f"Jumlah harus 1–{p.stok if p else 0}.")
         c = self.sesi.get(Keranjang, (u.id, pid))
@@ -89,29 +87,27 @@ class KeranjangService(Layanan):
 
 class UlasanService(Layanan):
     def kirim(self, u, b):
-        pid, rating = Validator.to_int(b.produkId, 'Produk tidak valid.'), Validator.to_int(b.rating, 'Pilih rating 1–5.')
+        pid, rating = Validator.bulat(b.produkId, 'Produk tidak valid.'), Validator.bulat(b.rating, 'Pilih rating 1–5.')
         teks = str(b.teks or '').strip()
         if not 1 <= rating <= 5: raise ApiError('Pilih rating 1–5.')
         if not 5 <= len(teks) <= 300: raise ApiError('Ulasan 5–300 karakter.')
         sudah_beli = self.sesi.scalar(select(Pesanan.id).join(PesananItem, PesananItem.pesanan_id == Pesanan.id)
                                       .where(Pesanan.user_id == u.id, Pesanan.status == StatusPesanan.SELESAI, PesananItem.produk_id == pid).limit(1))
         if sudah_beli is None: raise Terlarang('Ulasan hanya untuk barang yang sudah diterima.')
-        if self.sudah_mengulas(u.id, pid): raise Konflik('Kamu sudah mengulas produk ini.')
         self.sesi.add(Ulasan(produk_id=pid, user_id=u.id, rating=rating, teks=teks))
-        try: self.sesi.flush()
-        except IntegrityError: raise Konflik('Kamu sudah mengulas produk ini.') from None
+        self._flush_unik('Kamu sudah mengulas produk ini.')
         produk = self.sesi.get(Produk, pid)
         if produk: produk.hitung_ulang_rating(self.sesi)
         self.audit.catat('ulasan.kirim', u, f'produk#{pid}', {'rating': rating, 'teks': self.audit.ringkas(teks, 120)})
 
-    def sudah_mengulas(self, uid, pid):
-        return self.sesi.scalar(select(Ulasan.id).where(Ulasan.user_id == uid, Ulasan.produk_id == pid)) is not None
+    def sudah(self, uid):
+        """Id semua produk yang sudah diulas pengguna ini."""
+        return list(self.sesi.scalars(select(Ulasan.produk_id).where(Ulasan.user_id == uid)).all())
 
     def balas(self, u, rid, b):
         """Pemilik ulasan membalas komentar admin. Bergantian: hanya boleh bila pesan terakhir dari admin; maks 5 balasan pelanggan per ulasan."""
         teks = str(b.teks or '').strip()
-        r = self.kunci_baris(Ulasan, Ulasan.id == rid)
-        if not r or r.user_id != u.id: raise TidakDitemukan('Ulasan tidak ditemukan.')
+        r = self.kunci_baris(Ulasan, Ulasan.id == rid, Ulasan.user_id == u.id, pesan='Ulasan tidak ditemukan.')
         if not r.sudah_dibalas_admin: raise Konflik('Admin belum membalas ulasan ini.')
         if not 3 <= len(teks) <= 300: raise ApiError('Balasan 3–300 karakter.')
         if r.terakhir_dari == 'customer': raise Konflik('Tunggu balasan admin dulu.')

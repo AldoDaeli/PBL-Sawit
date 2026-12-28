@@ -9,6 +9,7 @@ from functools import wraps
 import jwt
 from flask import request
 from sqlalchemy import delete, select
+from sqlalchemy.exc import IntegrityError
 
 from ..config import AKAR, cfg
 from ..errors import Terlarang, TidakTerautentikasi
@@ -114,11 +115,12 @@ class PembatasLogin(Layanan):
         return r.menit_blokir_tersisa() if r else 0
 
     def catat_gagal(self, kunci, maks=None):
+        if self.sesi.get(GagalLogin, kunci) is None:      # dibuat & di-commit dulu: mengunci baris yang belum ada memicu deadlock MariaDB, hitungannya hilang
+            self.sesi.add(GagalLogin(kunci=kunci, n=0, blokir_hingga=0))
+            try: self.k.simpan()
+            except IntegrityError: self.k.batal()         # request lain baru saja membuatnya
         r = self.kunci_baris(GagalLogin, GagalLogin.kunci == kunci)
-        if r is None:
-            r = GagalLogin(kunci=kunci, n=0, blokir_hingga=0)
-            self.sesi.add(r)
-        r.tambah_gagal(maks or cfg['MAKS_GAGAL'])
+        if r: r.tambah_gagal(maks or cfg['MAKS_GAGAL'])
 
     def reset(self, kunci):
         self.sesi.execute(delete(GagalLogin).where(GagalLogin.kunci == kunci))

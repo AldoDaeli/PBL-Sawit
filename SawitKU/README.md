@@ -101,9 +101,9 @@ Font dimuat lewat `@font-face` sehingga sama di desktop dan HP; gunakan `.woff2`
 ## Template engine (Jinja2)
 Semua halaman HTML dirender server lewat Jinja2 dari `app/web/templates/`:
 - `base.html` memuat `<head>` bersama (CSP, favicon, font, Tailwind) dengan blok `judul`, `robots`, `css`, `isi`, `scripts`. Halaman turunan hanya mengisi blok.
-- `auth.html` (turunan `base.html`) adalah kartu login/daftar/lupa; `_tab_auth.html` berisi makro tab Masuk/Daftar.
-- Data dari server disisipkan di template: kategori, rentang harga, jenis pesan kontak (dari `app/config.py`), dan tahun hak cipta. Opsi filter ini ada di HTML sejak awal, JS hanya menyegarkannya.
-- `aset('/shared/core.js')` menambah `?v=<waktu ubah>` agar cache browser selalu segar. Tailwind CDN otomatis diganti `shared/app.css` bila sudah di-build.
+- `auth.html` (turunan `base.html`) adalah kartu login/daftar/lupa; `_tab_auth.html` berisi makro tab Masuk/Daftar; `_dashboard.html` dan `_balasan.html` berisi template yang dipakai beberapa halaman.
+- Data dari server disisipkan di template: kategori, rentang harga, jenis pesan kontak (dari `app/config.py`), dan tahun hak cipta. Opsi filter ini langsung ada di HTML.
+- `aset('/shared/core.js')` menambah `?v=<waktu ubah>` agar cache browser selalu segar. Tailwind CDN hanya dipakai saat `DEBUG=1` dan `shared/app.css` belum di-build.
 - Browser yang membuka alamat salah mendapat halaman `galat.html`; klien API tetap menerima JSON.
 
 Setelah mengubah kelas Tailwind di template, jalankan ulang `npm run css` (sudah memindai `app/web/templates/`).
@@ -154,5 +154,5 @@ Pesanan lama bermetode `qris` manual tetap terbaca; pesanan "menunggu bayar" lam
 ## Produksi
 - Jalankan: `pip install gunicorn` lalu `gunicorn -w 2 --threads 4 -b 127.0.0.1:5000 main:app` di belakang Nginx (HTTPS). Di Windows pakai `pip install waitress` lalu `waitress-serve --listen=127.0.0.1:5000 main:app`. Isi `PROXY_HOPS=1`. Jangan memakai `flask run`/`python main.py` di produksi (server pengembangan).
 - Isi `JWT_SECRET` dengan nilai acak panjang, `MIDTRANS_SERVER_KEY` kunci produksi dengan `MIDTRANS_PRODUKSI=1`, dan SMTP untuk OTP. Ganti semua password akun contoh.
-- Tailwind: halaman memakai Tailwind CDN. Untuk produksi, bangun CSS statis: `npm install && npm run css`. Berkas `frontend/shared/app.css` yang ada otomatis menggantikan CDN (dan `unsafe-eval` dihapus dari CSP).
+- Tailwind: bangun CSS statis dengan `npm install && npm run css` (Dockerfile sudah melakukannya). Tanpa build, halaman hanya bergaya bila `DEBUG=1` (Tailwind CDN).
 - Cadangkan database dan folder `uploads/`. Bukti bayar dan foto barang bersifat privat (cache `private`).

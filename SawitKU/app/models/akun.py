@@ -6,10 +6,10 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from ..config import cfg
 from ..util import KodeOtp, Sandi, UrlMedia, now_ms
-from .dasar import ModelDasar, tabel
+from .dasar import Base, tabel
 
 
-class Pengguna(ModelDasar):
+class Pengguna(Base):
     """Akun pengguna (admin atau customer) beserta alamat pengiriman utamanya."""
     __tablename__ = 'pengguna'
     __table_args__ = tabel(CheckConstraint("peran IN ('admin','customer')", name='ck_pengguna_peran'))
@@ -51,7 +51,7 @@ class Pengguna(ModelDasar):
                 'telepon': self.telepon or '', 'alamat': self.alamat or '', 'kota': self.kota or '', 'kodePos': self.kode_pos or ''}
 
 
-class Sesi(ModelDasar):
+class Sesi(Base):
     """Satu sesi login. Yang disimpan hanya hash `jti` JWT, sehingga logout/nonaktif/reset password bisa mencabut token seketika."""
     __tablename__ = 'sesi'
     __table_args__ = tabel(Index('idx_sesi_exp', 'kedaluwarsa'))
@@ -66,7 +66,7 @@ class Sesi(ModelDasar):
         return self.kedaluwarsa - sekarang < cfg['SESI_MENIT'] * 60000 // 2      # tanpa tulis DB di setiap request
 
 
-class GagalLogin(ModelDasar):
+class GagalLogin(Base):
     """Hitungan percobaan gagal per kunci (`u:<username>` atau `ip:<alamat>`) dan waktu blokir."""
     __tablename__ = 'gagal_login'
     __table_args__ = tabel()
@@ -116,7 +116,7 @@ class KolomOtp:
         return self.kirim_n if now_ms() - self.kirim_terakhir < 3_600_000 else 0
 
 
-class OtpDaftar(KolomOtp, ModelDasar):
+class OtpDaftar(KolomOtp, Base):
     """Pendaftaran tertunda: akun baru dibuat hanya setelah kode OTP email benar."""
     __tablename__ = 'otp_daftar'
     __table_args__ = tabel()
@@ -127,7 +127,7 @@ class OtpDaftar(KolomOtp, ModelDasar):
     dibuat: Mapped[int] = mapped_column(BigInteger, default=now_ms)
 
 
-class OtpEmail(KolomOtp, ModelDasar):
+class OtpEmail(KolomOtp, Base):
     """Permintaan ganti email: `email` adalah alamat BARU yang menunggu verifikasi."""
     __tablename__ = 'otp_email'
     __table_args__ = tabel()
@@ -136,7 +136,7 @@ class OtpEmail(KolomOtp, ModelDasar):
     email: Mapped[str] = mapped_column(String(100))
 
 
-class OtpReset(KolomOtp, ModelDasar):
+class OtpReset(KolomOtp, Base):
     """Permintaan reset password (lupa password), per email."""
     __tablename__ = 'otp_reset'
     __table_args__ = tabel()

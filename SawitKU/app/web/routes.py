@@ -8,6 +8,7 @@ from flask import Blueprint, Response, abort, redirect, render_template, request
 from ..konteks import konteks
 from ..config import JENIS_KONTAK, KATEGORI, RENTANG_HARGA, cfg
 from ..services.gambar import PenyimpanGambar
+from ..util import UrlMedia
 from .aset import PelayanAset
 
 web_bp = Blueprint('web', __name__, template_folder='templates')
@@ -17,10 +18,15 @@ HALAMAN = {'landing': '/', 'login': '/masuk', 'register': '/daftar', 'lupa': '/l
 FOLDER_MEDIA = ('produk', 'bukti', 'foto', 'terima')
 
 
+def _img_host():
+    """Sumber gambar luar yang diizinkan CSP: host foto produk lama + Midtrans (QRIS)."""
+    return ' '.join('https://' + h for h in (*cfg['GAMBAR_HOST_BOLEH'], 'api.midtrans.com', 'api.sandbox.midtrans.com'))
+
+
 def halaman(nama):
     """Render templates/<nama>.html. Data server (kategori, filter harga, tahun, ...) disisipkan di sini; interaksi tetap di JS."""
     return Response(render_template(nama + '.html', kategori=KATEGORI, rentang_harga=RENTANG_HARGA, jenis_kontak=JENIS_KONTAK,
-                                    tahun=time.localtime().tm_year, tailwind_cdn=PelayanAset.tailwind_cdn()),
+                                    tahun=time.localtime().tm_year, tailwind_cdn=PelayanAset.tailwind_cdn(), img_host=_img_host()),
                     mimetype='text/html', headers={'Cache-Control': 'no-cache'})
 
 
@@ -32,11 +38,12 @@ def _pasang_jinja(state):
 @web_bp.get('/media/<folder>/<nama>')
 def media(folder, nama):
     if folder not in FOLDER_MEDIA or not re.fullmatch(r'[0-9a-f]{32}\.jpg', nama): abort(404)
+    privat = folder in UrlMedia.PRIVAT                        # <img> tidak bisa mengirim Bearer, jadi izinnya ada di URL
+    if privat and not UrlMedia.izin_sah(request.path, request.args.get('t', '')): abort(404)
     data = PenyimpanGambar(konteks()).baca(folder, nama)      # gambar ada di tabel media; sesi ditutup di teardown_request
     if data is None: abort(404)
     # Nama berkas = 128-bit acak dan tiap unggahan baru berganti nama -> isinya tidak pernah berubah: aman di-cache 1 tahun.
-    # Bukti bayar & foto terima bersifat privat: jangan di-cache bersama.
-    cache = 'private, max-age=3600' if folder in ('bukti', 'terima') else 'public, max-age=31536000, immutable'
+    cache = 'private, no-store' if privat else 'public, max-age=31536000, immutable'
     r = Response(data, mimetype='image/jpeg', headers={'Cache-Control': cache, 'Content-Security-Policy': "default-src 'none'"})
     r.set_etag(nama[:-4])
     return r.make_conditional(request, accept_ranges=False)

@@ -4,11 +4,10 @@ Kode voucher bisa bersifat rahasia (mis. khusus pelanggan setia, `publik=False`)
 per IP. Hanya percobaan gagal yang dihitung (pembeli yang mengubah jumlah barang tidak kena batas), tetapi begitu batas tercapai
 SEMUA pengecekan ditolak lebih dulu, termasuk kode yang benar, sehingga tidak ada celah untuk memastikan tebakan."""
 from sqlalchemy import func, select
-from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import joinedload
 
 from ..diskon import AturanVoucher, Baris, DataVoucher, VoucherTidakBerlaku
-from ..errors import ApiError, Konflik, TerlaluBanyak, TidakDitemukan
+from ..errors import ApiError, Konflik, TerlaluBanyak
 from ..infra.laju import PESAN as PESAN_LAJU
 from ..models import Keranjang, Pesanan, Produk, StatusPesanan, Voucher
 from ..util import now_ms
@@ -16,8 +15,6 @@ from .dasar import Layanan
 
 
 class VoucherService(Layanan):
-    PESAN_TIDAK_ADA = 'Kode voucher tidak ditemukan.'
-
     # ---------------- Admin ----------------
     def daftar_admin(self):
         sekarang = now_ms()
@@ -36,15 +33,13 @@ class VoucherService(Layanan):
         v = Voucher(terpakai=0, dibuat=now_ms())
         d.terapkan(v)
         self.sesi.add(v)
-        try: self.sesi.flush()
-        except IntegrityError: raise Konflik('Kode voucher sudah dipakai.') from None     # balapan dua admin dengan kode sama
+        self._flush_unik('Kode voucher sudah dipakai.')                 # balapan dua admin dengan kode sama
         self.audit.catat('voucher.buat', adm, f'voucher#{v.id}', {'kode': v.kode, 'ringkasan': v.aturan.ringkasan(), 'cakupan': v.cakupan,
                                                                   'produk_id': v.produk_id, 'kuota': v.kuota})
         return v.ke_dict()
 
     def ubah(self, adm, vid, b):
-        v = self.kunci_baris(Voucher, Voucher.id == vid)
-        if not v: raise TidakDitemukan('Voucher tidak ditemukan.')
+        v = self.kunci_baris(Voucher, Voucher.id == vid, pesan='Voucher tidak ditemukan.')
         d = self._validasi(b, kecuali_id=vid)
         if d.kuota and d.kuota < v.terpakai: raise ApiError(f'Kuota tidak boleh lebih kecil dari yang sudah terpakai ({v.terpakai}).')
         jejak = d.terapkan(v)
@@ -53,8 +48,7 @@ class VoucherService(Layanan):
         return v.ke_dict()
 
     def toggle(self, adm, vid):
-        v = self.kunci_baris(Voucher, Voucher.id == vid)
-        if not v: raise TidakDitemukan('Voucher tidak ditemukan.')
+        v = self.kunci_baris(Voucher, Voucher.id == vid, pesan='Voucher tidak ditemukan.')
         v.aktif = not v.aktif
         self.audit.catat('voucher.aktifkan' if v.aktif else 'voucher.nonaktifkan', adm, f'voucher#{vid}', {'kode': v.kode})
         return {'aktif': bool(v.aktif)}
@@ -103,10 +97,10 @@ class VoucherService(Layanan):
         if any(laju.penuh(nama, maks, 600, siapa) for nama, maks, siapa in self._kunci_laju(u)): raise TerlaluBanyak(PESAN_LAJU)
         kode = DataVoucher.normal_kode(kode)
         q = select(Voucher).where(Voucher.kode == kode)
-        v = self.sesi.scalar(q.with_for_update() if kunci else q) if DataVoucher.POLA_KODE.match(kode) else None
+        v = self.sesi.scalar(q.with_for_update() if kunci else q) if DataVoucher.POLA_KODE.fullmatch(kode) else None
         if v is None:
             for nama, _, siapa in self._kunci_laju(u): laju.catat(nama, 600, siapa)
-            raise ApiError(self.PESAN_TIDAK_ADA)
+            raise ApiError('Kode voucher tidak ditemukan.')
         return v
 
     def _hitung(self, u, v, baris):

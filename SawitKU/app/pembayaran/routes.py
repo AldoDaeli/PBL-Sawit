@@ -1,6 +1,6 @@
 """Blueprint pembayaran: tagihan Midtrans (QRIS / VA), unggah bukti bayar, dan webhook. Prefix: /api."""
 from ..blueprint_api import BlueprintApi, ok
-from ..schemas import BuktiIn, Isi, MetodeIn, badan
+from ..schemas import badan
 from ..services.keamanan import wajib
 from ..services.pembayaran import PembayaranService
 
@@ -17,7 +17,7 @@ def metode_pembayaran():
 @pelanggan
 def buat_pembayaran(u, oid):
     """Tanpa `metode`: memakai pilihan saat checkout. Metode berbeda -> tagihan lama dibatalkan dan dibuat yang baru."""
-    return ok(PembayaranService().buat(u, oid, badan(MetodeIn)))
+    return ok(PembayaranService().buat(u, oid, badan()))
 
 
 @pembayaran_bp.post('/pesanan/<int:oid>/pembayaran/cek', tags=['Pembayaran'], summary='Sinkronkan status tagihan dari Midtrans')
@@ -30,11 +30,11 @@ def cek_pembayaran(u, oid):
 @pelanggan
 def unggah_bukti(u, oid):
     """Juga dipakai unggah ULANG setelah bukti ditolak (status kembali 'menunggu_bayar')."""
-    PembayaranService().unggah_bukti(u, oid, badan(BuktiIn))
+    PembayaranService().unggah_bukti(u, oid, badan())
     return ok()
 
 
 @pembayaran_bp.post('/midtrans/notifikasi', tags=['Pembayaran'], summary='Webhook Midtrans (wajib tanda tangan sah)')
 def notifikasi():
-    PembayaranService().notifikasi(badan(Isi).data())
+    PembayaranService().notifikasi(badan().data())
     return ok()

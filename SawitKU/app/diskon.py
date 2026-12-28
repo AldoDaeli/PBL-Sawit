@@ -102,7 +102,7 @@ class AturanVoucher:
 @dataclass
 class DataVoucher:
     """Isian voucher dari form admin yang sudah divalidasi."""
-    POLA_KODE = re.compile(r'^[A-Z0-9][A-Z0-9_-]{2,19}$')
+    POLA_KODE = re.compile(r'[A-Z0-9][A-Z0-9_-]{2,19}')
     MAKS_MS = 4_102_444_800_000            # 1 Jan 2100: batas wajar tanggal (ms epoch)
 
     kode: str
@@ -136,7 +136,7 @@ class DataVoucher:
     @classmethod
     def dari_body(cls, b):
         kode = cls.normal_kode(b.get('kode'))
-        if not cls.POLA_KODE.match(kode): raise ApiError('Kode voucher 3–20 karakter: huruf, angka, garis bawah, atau strip.')
+        if not cls.POLA_KODE.fullmatch(kode): raise ApiError('Kode voucher 3–20 karakter: huruf, angka, garis bawah, atau strip.')
         jenis = b.get('jenis')
         if jenis == AturanVoucher.PERSEN:
             nilai = cls._angka(b, 'nilai', 'Diskon persen harus 1–90%.', 1, 90)
@@ -158,14 +158,11 @@ class DataVoucher:
                    maks_per_pengguna=cls._angka(b, 'maksPerPengguna', 'Batas pemakaian per pembeli 1–100.', 1, 100, 1),
                    mulai=mulai, berakhir=berakhir, aktif=b.get('aktif') is not False, publik=b.get('publik') is not False)
 
-    KOLOM = ('kode', 'jenis', 'nilai', 'cakupan', 'produk_id', 'min_belanja', 'maks_diskon', 'kuota', 'maks_per_pengguna',
-             'mulai', 'berakhir', 'aktif', 'publik')
-
     def terapkan(self, v):
         """Salin isian ke model Voucher; kembalikan {kolom: [lama, baru]} untuk jejak audit."""
         jejak = {}
-        for k in self.KOLOM:
-            lama, baru = getattr(v, k, None), getattr(self, k)
+        for k, baru in vars(self).items():
+            lama = getattr(v, k, None)
             if lama != baru: jejak[k] = [lama, baru]
             setattr(v, k, baru)
         return jejak

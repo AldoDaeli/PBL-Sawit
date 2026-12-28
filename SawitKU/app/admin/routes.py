@@ -2,7 +2,7 @@
 from flask import request
 
 from ..blueprint_api import BlueprintApi, ok
-from ..schemas import ChatIn, KirimIn, ProdukIn, TeksIn, VerifikasiIn, VoucherIn, badan
+from ..schemas import badan
 from ..services.admin import AdminProdukService, AdminService
 from ..services.chat import ChatService
 from ..services.keamanan import wajib
@@ -18,13 +18,13 @@ admin_saja = wajib('admin')
 @admin_bp.post('/produk', status_code=201, tags=['Admin'])
 @admin_saja
 def produk_buat(adm):
-    return ok(AdminProdukService().buat(adm, badan(ProdukIn)))
+    return ok(AdminProdukService().buat(adm, badan()))
 
 
 @admin_bp.put('/produk/<int:pid>', tags=['Admin'])
 @admin_saja
 def produk_ubah(adm, pid):
-    return ok(AdminProdukService().ubah(adm, pid, badan(ProdukIn)))
+    return ok(AdminProdukService().ubah(adm, pid, badan()))
 
 
 @admin_bp.delete('/produk/<int:pid>', tags=['Admin'])
@@ -44,13 +44,13 @@ def voucher_all(_):
 @admin_bp.post('/voucher', status_code=201, tags=['Admin'], summary='Buat voucher (persen/nominal, semua barang/satu produk)')
 @admin_saja
 def voucher_buat(adm):
-    return ok(VoucherService().buat(adm, badan(VoucherIn)))
+    return ok(VoucherService().buat(adm, badan()))
 
 
 @admin_bp.put('/voucher/<int:vid>', tags=['Admin'])
 @admin_saja
 def voucher_ubah(adm, vid):
-    return ok(VoucherService().ubah(adm, vid, badan(VoucherIn)))
+    return ok(VoucherService().ubah(adm, vid, badan()))
 
 
 @admin_bp.post('/voucher/<int:vid>/toggle', tags=['Admin'], summary='Aktifkan / nonaktifkan voucher')
@@ -90,7 +90,7 @@ def ulasan_all(_):
 @admin_saja
 def ulasan_balas(adm, rid):
     """Balasan pertama admin disimpan di ulasan; setelah pelanggan membalas, balasan berikutnya menjadi percakapan lanjutan."""
-    AdminService().balas_ulasan(adm, rid, badan(TeksIn))
+    AdminService().balas_ulasan(adm, rid, badan())
     return ok()
 
 
@@ -117,14 +117,14 @@ def admin_pesanan(_):
 @admin_bp.post('/pesanan/<int:oid>/verifikasi', tags=['Admin'], summary='Setujui / tolak bukti pembayaran')
 @admin_saja
 def verifikasi(adm, oid):
-    PesananService().verifikasi(adm, oid, badan(VerifikasiIn))
+    PesananService().verifikasi(adm, oid, badan())
     return ok()
 
 
 @admin_bp.post('/pesanan/<int:oid>/kirim', tags=['Admin'], summary='Tandai dikirim (kurir + resi)')
 @admin_saja
 def kirim_pesanan(adm, oid):
-    PesananService().kirim(adm, oid, badan(KirimIn))
+    PesananService().kirim(adm, oid, badan())
     return ok()
 
 
@@ -164,4 +164,4 @@ def admin_chat_baca(_, uid):
 @admin_bp.post('/chat/<int:uid>', status_code=201, tags=['Chat'])
 @admin_saja
 def admin_chat_balas(adm, uid):
-    return ok(ChatService().balas_admin(adm, uid, badan(ChatIn)))
+    return ok(ChatService().balas_admin(adm, uid, badan()))

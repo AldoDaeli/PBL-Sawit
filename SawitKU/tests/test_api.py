@@ -1,6 +1,7 @@
 """Uji alur bisnis end-to-end terhadap aplikasi yang memakai SQLAlchemy ORM. Memakai SQLite (model yang sama dengan MariaDB).
 Jalankan: python -m unittest discover -s tests -v   (butuh: pip install -r requirements.txt)"""
-import base64, gzip as _gzip, io, json, json as _json, os, re, shutil, sqlite3, tempfile, unittest
+import base64, gzip as _gzip, io, json, json as _json, os, re, shutil, sqlite3, tempfile, threading, unittest
+from unittest import mock
 from PIL import Image
 
 os.environ.setdefault('DB_PASSWORD', 'x')
@@ -69,6 +70,7 @@ class EmailUji(PengirimEmail):
         self.kode, self.info = kode, info
 
     def kirim_kode(self, email, username, kode, **k): self.kode[email] = kode
+    def kirim_info_sudah_terdaftar(self, email): self.info.append(email)
     def kirim_reset(self, email, username, kode): self.kode['reset:' + email] = kode
     def kirim_info_password_diubah(self, email, username): self.info.append(email)
     def kirim_info_email_diganti(self, email_lama, username, email_baru): self.info.append(email_lama)
@@ -155,7 +157,7 @@ class Dasar(unittest.TestCase):
 
     def media(self, path):
         """Isi gambar unggahan (BytesIO) dari tabel media, atau None bila tidak ada."""
-        folder, nama = path[len('/media/'):].split('/')
+        folder, nama = path.split('?')[0][len('/media/'):].split('/')
         r = self.sql('SELECT data FROM media WHERE folder=%s AND nama=%s', (folder, nama))
         return io.BytesIO(bytes(r[0]['data'])) if r else None
 
@@ -185,6 +187,25 @@ class TestAuth(Dasar):
         self.assertEqual(self.req('POST', '/auth/masuk', {'username': 'budi_santoso', 'password': 'BaruAman123'})[0], 200)
         self.assertEqual(self.req('GET', '/auth/saya', tok=tok_lama)[0], 401)                    # sesi lama keluar
 
+    def test_email_kode_punya_versi_teks_dan_html(self):
+        config.cfg.update(SMTP_HOST='smtp.uji', SMTP_FROM='toko@gmail.com')
+        with self.app.app_context(), mock.patch('smtplib.SMTP') as smtp: PengirimEmail(config.cfg).kirim_kode('budi@mail.com', '<b>Budi', '123456')
+        m = smtp.return_value.send_message.call_args[0][0]
+        self.assertEqual(m['From'], 'SawitKu <toko@gmail.com>'); self.assertTrue(m['Date']); self.assertIn('@gmail.com>', m['Message-ID'])
+        teks, html = (m.get_body((k,)).get_content() for k in ('plain', 'html'))
+        self.assertIn('123456', teks); self.assertIn('123456', html); self.assertIn('Halo <b>Budi', teks); self.assertIn('Halo &lt;b&gt;Budi', html)
+        self.assertNotIn('http', html); self.assertNotIn('<img', html)
+
+    def test_lupa_password_tidak_menunggu_smtp(self):
+        """Lama respons tidak boleh membedakan email terdaftar (kirim email) dan tidak terdaftar."""
+        lanjut, selesai = threading.Event(), []
+        def lambat(*a, **k): lanjut.wait(5); selesai.append(1); return mock.MagicMock()
+        self.kontainer.email = PengirimEmail(config.cfg); config.cfg['SMTP_HOST'] = 'smtp.uji'
+        with mock.patch('smtplib.SMTP', side_effect=lambat):
+            self.assertEqual(self.req('POST', '/auth/lupa', {'email': 'budi@mail.com'})[0], 200)
+            self.assertEqual(selesai, [])                                                        # respons keluar saat SMTP masih berjalan
+            lanjut.set()
+
     def test_lupa_password_batas_salah_dan_kedaluwarsa(self):
         self.req('POST', '/auth/lupa', {'email': 'budi@mail.com'}); kode = self.kode['reset:budi@mail.com']; salah = '000000' if kode != '000000' else '111111'
         for _ in range(5): self.req('POST', '/auth/lupa/reset', {'email': 'budi@mail.com', 'kode': salah, 'password': 'BaruAman123'})
@@ -203,14 +224,29 @@ class TestAuth(Dasar):
 
     def test_daftar_validasi_dan_duplikat(self):
         base = {'username': 'tono_1', 'email': 'tono@mail.com', 'password': 'Rahasia123'}
-        for k, v in (('username', 'a b'), ('email', 'bukan-email'), ('password', 'pendekk')):
+        for k, v in (('username', 'a b'), ('email', 'bukan-email'), ('email', 'x,budi@mail.com'), ('password', 'pendekk')):
             s, j = self.req('POST', '/auth/daftar', {**base, k: v}); self.assertEqual(s, 400, k)
         self.assertEqual(self.daftar_penuh('tono_1', 'tono@mail.com', 'Rahasia123'), 201)
         self.assertEqual(self.req('POST', '/auth/daftar', {**base, 'email': 'lain@mail.com', 'username': 'TONO_1'})[0], 409)
-        self.assertEqual(self.req('POST', '/auth/daftar', {**base, 'username': 'tono_2'})[0], 409)
         self.login('tono_1', 'Rahasia123')
         h = self.sql('SELECT hash FROM pengguna WHERE username=%s', ('tono_1',))[0]['hash']
         self.assertNotIn('Rahasia123', h); self.assertTrue(h.startswith(('scrypt:', 'pbkdf2:')))
+
+    def test_daftar_tidak_membocorkan_email_terdaftar(self):
+        D = lambda email, **k: self.req('POST', '/auth/daftar', {'username': 'tono_1', 'email': email, 'password': 'Rahasia123', **k})
+        V = lambda email: self.req('POST', '/auth/daftar/verifikasi', {'email': email, 'kode': '12345'})
+        ada, baru = D('budi@mail.com'), D('tono@mail.com')
+        self.assertEqual((ada[0], {**ada[1]['data'], 'email': ''}), (baru[0], {**baru[1]['data'], 'email': ''}))     # respons sama
+        self.assertEqual(V('budi@mail.com'), V('tono@mail.com'))
+        self.assertNotIn('budi@mail.com', self.kode); self.assertEqual(self.info, ['budi@mail.com'])                   # pemilik diberi tahu, tanpa kode
+        self.sql('UPDATE otp_daftar SET kirim_terakhir=1')
+        self.assertEqual(self.req('POST', '/auth/daftar/kirim-ulang', {'email': 'budi@mail.com'})[0], 200)
+        self.assertNotIn('budi@mail.com', self.kode); self.assertEqual(self.info, ['budi@mail.com'] * 2)
+
+    def test_username_dan_email_tolak_newline_di_akhir(self):
+        """'admin\\n' tampil sebagai 'admin' di ulasan, jadi harus ditolak."""
+        self.assertEqual(self.req('POST', '/auth/daftar', {'username': 'admin\n', 'email': 'x@mail.com', 'password': 'Rahasia123'})[0], 400)
+        self.assertEqual(self.req('POST', '/kontak', {'nama': 'Tono', 'email': 'a@b.co\n', 'jenis': 'Pertanyaan', 'isi': 'x' * 20})[0], 400)
 
     def test_otp_akun_belum_dibuat_sebelum_verifikasi(self):
         s, j = self.req('POST', '/auth/daftar', {'username': 'tono_1', 'email': 'Tono@Mail.com', 'password': 'Rahasia123'})
@@ -319,7 +355,7 @@ class TestAuth(Dasar):
     def test_log_audit_aktivitas_admin(self):
         adm = self.login('admin', 'Admin12345')
         p = self.req('POST', '/admin/produk', {'nama': 'Ficus Lyrata', 'kategori': 'Tanaman Hias Daun', 'harga': 150000, 'stok': 10,
-                     'gambar': 'https://loremflickr.com/640/640/ficus?lock=1', 'deskripsi': 'Daun besar.', 'spek': 'Tinggi: 50 cm'}, adm)[1]['data']
+                     'gambar': png_url(), 'deskripsi': 'Daun besar.', 'spek': 'Tinggi: 50 cm'}, adm)[1]['data']
         pid = p['id']
         self.req('PUT', f'/admin/produk/{pid}', {'nama': 'Ficus Lyrata', 'kategori': 'Tanaman Hias Daun', 'harga': 175000, 'stok': 10,
                  'deskripsi': 'Daun besar.', 'spek': 'Tinggi: 50 cm'}, adm)
@@ -469,10 +505,20 @@ class TestPesanan(Dasar):
         self.assertEqual(self.req('POST', url, {'bukti': png_url(fmt='WEBP')}, t)[0], 200)
         o2 = [x for x in self.req('GET', '/pesanan/saya', tok=t)[1]['data'] if x['id'] == o['id']][0]
         self.assertEqual(o2['status'], 'menunggu_verifikasi')
-        self.assertRegex(o2['bukti'], r'^/media/bukti/[0-9a-f]{32}\.jpg$')
+        self.assertRegex(o2['bukti'], r'^/media/bukti/[0-9a-f]{32}\.jpg\?t=')
         with Image.open(self.media(o2['bukti'])) as im: self.assertEqual(im.format, 'JPEG')                                          # digambar ulang -> JPEG bersih
-        r = self.c.get(o2['bukti']); self.assertEqual(r.status_code, 200); 
+        self.assertEqual(self.c.get(o2['bukti']).status_code, 200)
         self.assertEqual(self.req('POST', url, {'bukti': png_url()}, t)[0], 409)                     # sudah dibayar
+
+    def test_bukti_hanya_lewat_url_bertanda_tangan(self):
+        t = self.login('budi_santoso', 'Budi12345'); a, b = self.beli(t), self.beli(t)
+        for o in (a, b): self.bukti(o['id'], {'bukti': png_url()}, t)
+        ua, ub = (self.req('GET', f"/pesanan/{o['id']}", tok=t)[1]['data']['bukti'] for o in (a, b))
+        jalur, izin = ua.split('?t=')
+        for u in (jalur, jalur + '?t=', jalur + '?t=x.y', ua[:-2], jalur + '?t=é', ub.split('?')[0] + '?t=' + izin):                     # tanpa izin / dirusak / izin gambar lain
+            self.assertEqual(self.c.get(u).status_code, 404, u)
+        r = self.c.get(ua); self.assertEqual(r.status_code, 200); self.assertIn('no-store', r.headers['Cache-Control'])
+        with mock.patch.dict(config.cfg, MEDIA_TTL_DETIK=-1): self.assertEqual(self.c.get(ua).status_code, 404)           # kedaluwarsa
 
     def test_media_tolak_path_traversal(self):
         self.assertEqual(self.c.get('/media/bukti/..%2F..%2Fetc%2Fpasswd').status_code, 404)
@@ -506,7 +552,7 @@ class TestPesanan(Dasar):
         self.assertEqual(self.req('POST', '/ulasan', {'produkId': 2, 'rating': 4, 'teks': 'ok'}, siti)[0], 400)
         s, j = self.req('POST', '/ulasan', {'produkId': 2, 'rating': 3, 'teks': 'Cukup bagus untuk pemula.'}, siti); self.assertEqual(s, 201, j)
         self.assertEqual(self.req('POST', '/ulasan', {'produkId': 2, 'rating': 3, 'teks': 'Cukup bagus untuk pemula.'}, siti)[0], 409)
-        self.assertTrue(self.req('GET', '/ulasan/sudah/2', tok=siti)[1]['data']['sudah'])
+        self.assertIn(2, self.req('GET', '/ulasan/sudah', tok=siti)[1]['data'])
         self.assertAlmostEqual(self.req('GET', '/produk/2')[1]['data']['rating'], 4.0)                       # rata-rata (5 dan 3)
         rid = [r for r in self.req('GET', '/produk/2/ulasan')[1]['data'] if r['nama'] == 'siti_aulia'][0]['id']
         self.assertEqual(self.req('POST', f'/admin/ulasan/{rid}/balas', {'teks': 'ab'}, adm)[0], 400)
@@ -614,7 +660,7 @@ class TestPesanan(Dasar):
     def test_pesanan_kedaluwarsa_dibatalkan_otomatis(self):
         t = self.login('budi_santoso', 'Budi12345'); awal = self.stok(3); o = self.beli(t)
         self.sql('UPDATE pesanan SET batas_bayar=1 WHERE id=%s', (o['id'],))
-        self.req('GET', '/produk')                                                                    # sapu dipicu dari katalog
+        self.sapu()
         x = [p for p in self.req('GET', '/pesanan/saya', tok=t)[1]['data'] if p['id'] == o['id']][0]
         self.assertEqual((x['status'], x['alasan']), ('dibatalkan', 'Melewati batas waktu pembayaran.')); self.assertEqual(self.stok(3), awal)
 
@@ -638,12 +684,12 @@ class TestPesanan(Dasar):
 class TestAdmin(Dasar):
     def prod(self, **k):
         return {'nama': 'Ficus Lyrata', 'kategori': 'Tanaman Hias Daun', 'harga': 150000, 'stok': 10,
-                'gambar': 'https://loremflickr.com/640/640/ficus?lock=1', 'deskripsi': 'Daun besar.',
+                'gambar': png_url(), 'deskripsi': 'Daun besar.',
                 'spek': 'Tinggi: 50 cm\nCahaya = Terang\n\n', 'bestSeller': True, **k}
 
     def test_crud_produk_dan_validasi(self):
         adm = self.login('admin', 'Admin12345')
-        for k, v in (('nama', 'ab'), ('kategori', 'Ngawur'), ('harga', 5), ('harga', 'abc'), ('stok', -1), ('gambar', 'http://x.com/a.png'), ('gambar', 'javascript:alert(1)')):
+        for k, v in (('nama', 'ab'), ('kategori', 'Ngawur'), ('harga', 5), ('harga', 'abc'), ('harga', '1500.9'), ('stok', -1), ('gambar', 'http://x.com/a.png'), ('gambar', 'javascript:alert(1)')):
             self.assertEqual(self.req('POST', '/admin/produk', self.prod(**{k: v}), adm)[0], 400, (k, v))
         s, j = self.req('POST', '/admin/produk', self.prod(), adm); p = j['data']
         self.assertEqual((s, p['spesifikasi'], p['terjual'], p['rating']), (201, {'Tinggi': '50 cm', 'Cahaya': 'Terang'}, 0, 0.0))
@@ -655,6 +701,13 @@ class TestAdmin(Dasar):
         self.assertEqual(self.req('POST', '/admin/produk', self.prod(spek='\n'.join(f'K{i}: v' for i in range(13))), adm)[0], 400)
         self.assertEqual(self.req('DELETE', f"/admin/produk/{p['id']}", tok=adm)[0], 200)
         self.assertEqual(self.req('GET', f"/produk/{p['id']}")[0], 404)
+
+    def test_ubah_produk_tanpa_stok_tidak_menimpa_penjualan(self):
+        """Form dibuka saat stok 40, 2 terjual, lalu admin menyimpan deskripsi: stok tetap 38."""
+        adm, awal = self.login('admin', 'Admin12345'), self.stok(3); self.beli(self.login('budi_santoso', 'Budi12345'), 3, 2)
+        isi = self.prod(); del isi['stok']
+        self.assertEqual(self.req('PUT', '/admin/produk/3', isi, adm)[0], 200); self.assertEqual(self.stok(3), awal - 2)
+        self.assertEqual(self.req('POST', '/admin/produk', isi, adm)[0], 400)                         # produk baru: stok tetap wajib
 
     def test_unggah_foto_produk_dan_hapus_berkas_lama(self):
         adm = self.login('admin', 'Admin12345')
@@ -713,7 +766,9 @@ class TestKeamananTambahan(Dasar):
         self.assertEqual(R('PUT', '/profil', {'username': 'budi_santoso', 'email': 'baru@mail.com'})[0], 400)       # tidak bisa lewat profil
         self.assertEqual(R('PUT', '/profil', {'username': 'budi_santoso', 'email': asli.upper()})[0], 200)          # email sama (beda huruf) tetap boleh
         s, j = R('POST', '/profil/email/minta', {'email': 'baru@mail.com', 'password': 'salahsalah1'}); self.assertEqual(s, 403)
-        self.assertEqual(R('POST', '/profil/email/minta', {'email': 'siti@mail.com', 'password': 'Budi12345'})[0], 409)   # dipakai orang lain
+        self.assertEqual(R('POST', '/profil/email/minta', {'email': 'siti@mail.com', 'password': 'Budi12345'})[0], 200)   # dipakai orang lain: respons sama ...
+        self.assertNotIn('siti@mail.com', self.kode); self.assertEqual(self.info, ['siti@mail.com'])                      # ... tetapi kode tidak dikirim
+        self.sql('UPDATE otp_email SET kirim_terakhir=1')
         self.assertEqual(R('POST', '/profil/email/minta', {'email': 'bukan-email', 'password': 'Budi12345'})[0], 400)
         s, j = R('POST', '/profil/email/minta', {'email': 'Baru@Mail.com', 'password': 'Budi12345'}); self.assertEqual((s, j['data']['email']), (200, 'baru@mail.com'))
         self.assertEqual(self.sql('SELECT email FROM pengguna WHERE username=%s', ('budi_santoso',))[0]['email'], asli)      # belum berubah sebelum kode benar
@@ -869,7 +924,7 @@ class TestPerforma(Dasar):
 
     def test_tailwind_build_otomatis_menggantikan_cdn(self):
         asal = config.cfg['FRONTEND_DIR']; tmp = os.path.join(TMP, 'fe_' + self.id()); shutil.copytree(asal, tmp)
-        app2 = create_app({'DB_URL': sqlite_url(self.dbfile), 'TESTING': True, 'FRONTEND_DIR': tmp, 'UPLOAD_DIR': self.up}); c2 = TestClient(app2, follow_redirects=False)
+        app2 = create_app({'DB_URL': sqlite_url(self.dbfile), 'TESTING': True, 'FRONTEND_DIR': tmp, 'UPLOAD_DIR': self.up, 'DEBUG': True}); c2 = TestClient(app2, follow_redirects=False)
         h = c2.get('/masuk').text; self.assertIn('cdn.tailwindcss.com', h); self.assertIn("'unsafe-eval'", h)    # belum di-build: pakai CDN
         open(os.path.join(tmp, 'shared', 'app.css'), 'w').write('.x{color:red}')
         for hal in ('/', '/masuk', '/daftar', '/dashboard', '/admin', '/produk/1'):
@@ -948,11 +1003,14 @@ class Keamanan(Dasar):
         s, _ = self.req('PUT', '/profil', {'username': 'budi_santoso', 'email': 'budi@mail.com', 'foto': 'https://evil.example/x.png'}, t)
         self.assertEqual(s, 400)
 
-    def test_url_gambar_produk_tolak_karakter_injeksi(self):
-        adm = self.login('admin', 'Admin12345')
-        for u in ('https://a.example/x"onerror="alert(1)', 'https://a.example/<b>', "https://a.example/x'y"):
-            self.assertEqual(self.req('POST', '/admin/produk', self.prod(gambar=u), adm)[0], 400, u)
-        self.assertEqual(self.req('POST', '/admin/produk', self.prod(gambar='https://a.example/ok.jpg'), adm)[0], 201)
+    def test_gambar_produk_hanya_unggahan(self):
+        adm = self.login('admin', 'Admin12345'); lama = self.req('GET', '/produk/1')[1]['data']['gambar']
+        self.assertTrue(lama.startswith('https://'))                                                     # produk lama yang fotonya masih berupa link
+        for m, p in (('POST', '/admin/produk'), ('PUT', '/admin/produk/1')):
+            self.assertEqual(self.req(m, p, self.prod(gambar='https://a.example/ok.jpg'), adm)[0], 400, m)
+        self.assertEqual(self.req('PUT', '/admin/produk/1', self.prod(gambar=lama), adm)[0], 200)        # tetap bisa diedit tanpa ganti foto
+        s, j = self.req('PUT', '/admin/produk/1', self.prod(gambar=png_url()), adm)
+        self.assertEqual(s, 200); self.assertTrue(j['data']['gambar'].startswith('/media/produk/'))
 
     def test_gambar_riwayat_pesanan_tidak_terhapus_saat_produk_dihapus(self):
         adm, t = self.login('admin', 'Admin12345'), self.login('budi_santoso', 'Budi12345')
@@ -1091,11 +1149,42 @@ class TestJwt(Dasar):
         r = self.c.get('/api/auth/saya', headers={'Authorization': f'Bearer {tok}'}); baru = r.headers.get('x-token-baru'); self.assertTrue(baru)
         self.assertEqual(self.req('GET', '/auth/saya', tok=baru)[0], 200)
 
+    def test_tanpa_build_css_produksi_tetap_csp_ketat(self):
+        tmp = os.path.join(TMP, 'fe2_' + self.id()); shutil.copytree(config.cfg['FRONTEND_DIR'], tmp)
+        app2 = create_app({'DB_URL': sqlite_url(self.dbfile), 'TESTING': True, 'FRONTEND_DIR': tmp, 'UPLOAD_DIR': self.up, 'DEBUG': False})
+        h = TestClient(app2, follow_redirects=False).get('/masuk').text
+        self.assertNotIn('cdn.tailwindcss.com', h); self.assertNotIn('unsafe-eval', h); self.assertNotIn('img-src \'self\' data: blob: https:;', h)
+
+    def test_get_produk_publik_tidak_menulis_db(self):
+        def terlarang(*a, **k): raise AssertionError('GET /api/produk tidak boleh memanggil sapu()')
+        asal, PesananService.sapu = PesananService.sapu, terlarang
+        try: self.assertEqual(self.c.get('/api/produk').status_code, 200)
+        finally: PesananService.sapu = asal
+
     def test_dokumentasi_api_otomatis(self):
+        for p in ('/api/docs', '/api/openapi.json'): self.assertEqual(self.c.get(p).status_code, 404)    # tertutup di produksi
+        config.cfg['API_DOCS'] = True
         r = self.c.get('/api/docs'); self.assertEqual(r.status_code, 200); self.assertIn('/api/auth/masuk', r.text)
         paths = self.c.get('/api/openapi.json').json()['paths']
         self.assertIn('/api/produk', paths); self.assertIn('/api/produk/{pid}', paths); self.assertIn('post', paths['/api/auth/masuk'])
         self.assertIn('security', paths['/api/admin/pesanan']['get']); self.assertNotIn('security', paths['/api/produk']['get'])
+
+
+class TestHakAkses(Dasar):
+    PUBLIK = {'/api/kesehatan', '/api/docs', '/api/openapi.json', '/api/auth/masuk', '/api/auth/lupa', '/api/auth/lupa/reset', '/api/auth/daftar', '/api/auth/daftar/verifikasi',
+              '/api/auth/daftar/kirim-ulang', '/api/kategori', '/api/produk', '/api/produk/<int:pid>', '/api/produk/<int:pid>/ulasan', '/api/kontak', '/api/voucher',
+              '/api/pembayaran/metode', '/api/midtrans/notifikasi'}
+
+    def test_semua_endpoint_menolak_yang_tidak_berhak(self):
+        """Endpoint baru yang lupa diberi @wajib langsung membuat tes ini gagal."""
+        cust, adm = self.login('budi_santoso', 'Budi12345'), self.login('admin', 'Admin12345')
+        self.assertEqual({e['path'] for e in self.kontainer.endpoint if e['akses'] == 'publik'}, self.PUBLIK)
+        for e in self.kontainer.endpoint:
+            jalur = re.sub(r'<int:\w+>', '1', e['path'])[4:]
+            for m in e['metode']:
+                if e['akses'] != 'publik': self.assertEqual(self.req(m, jalur, {})[0], 401, (m, jalur))
+                if e['akses'] in ('admin', 'customer'): self.assertEqual(self.req(m, jalur, {}, cust if e['akses'] == 'admin' else adm)[0], 403, (m, jalur))
+                if '/admin/' in e['path']: self.assertEqual(e['akses'], 'admin', jalur)
 
 
 class TestTerimaBarang(Dasar):
@@ -1113,7 +1202,7 @@ class TestTerimaBarang(Dasar):
         self.assertEqual(self.req('POST', f'/pesanan/{oid}/terima', {'foto': 'data:text/html;base64,PGI+'}, t)[0], 400)
         self.assertEqual(self.ambil(t, oid)['status'], 'dikirim')
         self.assertEqual(self.req('POST', f'/pesanan/{oid}/terima', {'foto': png_url()}, t)[0], 200)
-        o = self.ambil(t, oid); self.assertEqual(o['status'], 'selesai'); self.assertRegex(o['fotoTerima'], r'^/media/terima/[0-9a-f]{32}\.jpg$'); self.assertFalse(o['otomatis'])
+        o = self.ambil(t, oid); self.assertEqual(o['status'], 'selesai'); self.assertRegex(o['fotoTerima'], r'^/media/terima/[0-9a-f]{32}\.jpg\?t='); self.assertFalse(o['otomatis'])
         self.assertEqual(self.c.get(o['fotoTerima']).status_code, 200)
 
     def test_konfirmasi_tanpa_foto_dan_hanya_pemilik(self):

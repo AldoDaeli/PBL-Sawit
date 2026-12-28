@@ -8,11 +8,11 @@ import logging
 def create_app(overrides=None):
     from flask import Flask
 
-    from . import config
+    from .config import cfg
     from .kontainer import Kontainer
     from .middleware import IpProxy, PenangananRequest
 
-    cfg = config.muat(overrides)
+    cfg.muat(overrides)
     app = Flask('sawitku', static_folder=None)          # aset statis dilayani blueprint web, bukan rute /static bawaan Flask
     app.json.sort_keys = False                          # urutan kolom JSON sama dengan yang disusun serializer
     app.json.ensure_ascii = False
@@ -56,5 +56,7 @@ def create_app(overrides=None):
 
     logging.basicConfig(level=logging.INFO)
     from .services.audit import JejakAudit
+    from .web.aset import PelayanAset
+    PelayanAset.periksa_build()                         # peringatan keras bila `npm run css` terlewat di produksi
     JejakAudit.siapkan(cfg)                             # berkas logs/aktivitas.log (masuk/keluar)
     return app

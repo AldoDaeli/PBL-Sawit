@@ -1,5 +1,5 @@
 """Perintah pengelolaan. Jalankan:  python manage.py --help
-   init-db | seed | buat-admin | impor-media"""
+   init-db | seed | buat-admin | impor-media | sapu"""
 import os, time
 
 import click
@@ -53,6 +53,22 @@ def impor_media():
                 n += 1
         k.simpan()
         click.echo(f'{n} gambar dipindahkan ke database.')
+    _jalankan(kerja)
+
+
+@cli.command('sapu')
+@click.option('--ulang', type=int, default=0, help='Ulangi tiap N detik (untuk sidecar/cron); 0 = sekali jalan.')
+def sapu(ulang):
+    """Batalkan pesanan kedaluwarsa, selesaikan otomatis pesanan tiba, dan buang sesi/log lama. Menggantikan sapu di GET publik."""
+    from app.services.pesanan import PesananService
+
+    def kerja(k):
+        while True:
+            PesananService(k).sapu(paksa=True)
+            k.tutup()                                  # koneksi kembali ke pool selama menunggu
+            click.echo('Sapu selesai.')
+            if ulang <= 0: break
+            time.sleep(ulang)
     _jalankan(kerja)
 
 

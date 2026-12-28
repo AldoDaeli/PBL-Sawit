@@ -7,10 +7,10 @@ from sqlalchemy.dialects.mysql import LONGBLOB
 from sqlalchemy.orm import Mapped, mapped_column
 
 from ..util import now_ms
-from .dasar import ModelDasar, tabel
+from .dasar import Base, tabel
 
 
-class PesanKontak(ModelDasar):
+class PesanKontak(Base):
     """Pesan dari formulir kontak di landing page (tamu)."""
     __tablename__ = 'pesan_kontak'
     __table_args__ = tabel()
@@ -26,7 +26,7 @@ class PesanKontak(ModelDasar):
         return {'id': self.id, 'nama': self.nama, 'email': self.email, 'jenis': self.jenis, 'isi': self.isi, 'dibuat': self.dibuat}
 
 
-class LogAudit(ModelDasar):
+class LogAudit(Base):
     """Jejak audit: siapa mengerjakan apa, kapan, dari mana. Satu baris = satu kejadian."""
     __tablename__ = 'log_audit'
     __table_args__ = tabel(Index('idx_audit_waktu', 'waktu'), Index('idx_audit_user', 'user_id', 'waktu'),
@@ -55,7 +55,7 @@ class LogAudit(ModelDasar):
                 'perangkat': self.perangkat, 'waktu': self.waktu}
 
 
-class ChatPesan(ModelDasar):
+class ChatPesan(Base):
     """Satu pesan dalam percakapan pelanggan <-> admin. Satu percakapan per pelanggan (`user_id`)."""
     __tablename__ = 'chat_pesan'
     __table_args__ = tabel(Index('idx_chat_user', 'user_id', 'id'), Index('idx_chat_belum', 'dari', 'dibaca', 'user_id'))
@@ -73,7 +73,7 @@ class ChatPesan(ModelDasar):
         return {'id': self.id, 'dari': self.dari, 'isi': self.isi, 'dibuat': self.dibuat, 'dibaca': bool(self.dibaca)}
 
 
-class Media(ModelDasar):
+class Media(Base):
     """Gambar unggahan (sudah digambar ulang jadi JPEG). Disimpan di database agar tetap ada saat server di-redeploy."""
     __tablename__ = 'media'
     __table_args__ = tabel()
@@ -82,6 +82,3 @@ class Media(ModelDasar):
     nama: Mapped[str] = mapped_column(String(40), primary_key=True)
     data: Mapped[bytes] = mapped_column(LargeBinary().with_variant(LONGBLOB(), 'mysql'))
     dibuat: Mapped[int] = mapped_column(BigInteger, default=now_ms)
-
-    @property
-    def path(self): return f'/media/{self.folder}/{self.nama}'

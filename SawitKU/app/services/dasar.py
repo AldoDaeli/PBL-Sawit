@@ -52,6 +52,8 @@ class Layanan:
         try: self.sesi.flush()
         except IntegrityError: raise Konflik(pesan) from None
 
-    def kunci_baris(self, model, *syarat):
-        """Baris pertama yang cocok, dikunci untuk diubah (SELECT ... FOR UPDATE); None bila tidak ada."""
-        return self.sesi.scalar(select(model).where(*syarat).with_for_update())
+    def kunci_baris(self, model, *syarat, pesan=None):
+        """Baris pertama yang cocok, dikunci untuk diubah (SELECT ... FOR UPDATE). Tidak ada: 404 dengan `pesan`, atau None bila tanpa `pesan`."""
+        entitas = self.sesi.scalar(select(model).where(*syarat).with_for_update().execution_options(populate_existing=True))     # isi terbaru, bukan salinan lama di sesi
+        if entitas is None and pesan: raise TidakDitemukan(pesan)
+        return entitas

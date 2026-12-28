@@ -1,5 +1,5 @@
 """Pelayan berkas statis frontend: cache di memori + gzip, ETag/Last-Modified, dan URL berversi."""
-import gzip, os, re
+import gzip, logging, os, re
 
 from flask import Response, request
 
@@ -25,9 +25,20 @@ class PelayanAset:
         return f'{jalur}?v={cls.mtime(jalur.lstrip("/"))}'
 
     @staticmethod
-    def tailwind_cdn():
-        """Tailwind CDN dipakai selama frontend/shared/app.css (hasil `npm run css`) belum ada. Setelah di-build, CDN dan 'unsafe-eval' hilang dari CSP."""
-        return not os.path.isfile(os.path.join(cfg['FRONTEND_DIR'], 'shared', 'app.css'))
+    def sudah_dibuild():
+        return os.path.isfile(os.path.join(cfg['FRONTEND_DIR'], 'shared', 'app.css'))
+
+    @classmethod
+    def tailwind_cdn(cls):
+        """Tailwind CDN + 'unsafe-eval' HANYA saat DEBUG=1 dan app.css (hasil `npm run css`) belum ada. Di produksi tanpa build, CSP tetap ketat
+        (halaman tampil tanpa gaya dan peringatan keras dicatat saat start): gagal aman, bukan diam-diam memakai CSP lemah + skrip pihak ketiga."""
+        return bool(cfg['DEBUG']) and not cls.sudah_dibuild()
+
+    @classmethod
+    def periksa_build(cls):
+        if not cfg['DEBUG'] and not cls.sudah_dibuild():
+            logging.getLogger('sawitku').critical('frontend/shared/app.css TIDAK ADA: jalankan `npm run css` (Dockerfile sudah melakukannya). '
+                                                  'Tanpa itu halaman tampil tanpa gaya karena CDN Tailwind dimatikan di produksi.')
 
     @classmethod
     def kirim(cls, jalur, cache_control):
