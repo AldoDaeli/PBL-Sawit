@@ -79,19 +79,26 @@ jobs:
           PORTAINER_URL: ${{ secrets.PORTAINER_URL }}
           PORTAINER_TOKEN: ${{ secrets.PORTAINER_TOKEN }}
 
-      - name: Notif Discord (sukses)
-        if: success()
+  notif:
+    name: Notifikasi Discord
+    needs: deploy
+    if: ${{ always() && contains(fromJSON('["success", "failure"]'), needs.deploy.result) }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+      checks: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.COMMIT }}
+      - name: Kirim ke Discord
+        continue-on-error: true      # Discord yang bermasalah jangan membuat deploy terlihat gagal
+        run: bash .github/notif-discord.sh
         env:
+          GH_TOKEN: ${{ github.token }}
           DISCORD: ${{ secrets.DISCORD_WEBHOOK_DEPLOY }}
-        run: |
-          jq -n --arg c "✅ Deploy sawitku sukses ke web-1 dan web-2 (commit ${COMMIT:0:7})" '{content:$c}' \
-            | curl -fsS -H "Content-Type: application/json" -d @- "$DISCORD"
-
-      - name: Notif Discord (gagal)
-        if: failure()
-        env:
-          DISCORD: ${{ secrets.DISCORD_WEBHOOK_DEPLOY }}
-          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-        run: |
-          jq -n --arg c "❌ Deploy sawitku GAGAL (commit ${COMMIT:0:7}). Cek: $RUN_URL" '{content:$c}' \
-            | curl -fsS -H "Content-Type: application/json" -d @- "$DISCORD"
+          NAMA: Deploy
+          GAGAL: ${{ needs.deploy.result == 'failure' }}
+          LANGKAH: ^(Build|Deploy)
+          SITUS: ${{ env.APP_URL }}
