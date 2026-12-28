@@ -1,7 +1,6 @@
 """Validasi & penyimpanan gambar. Semua gambar digambar ulang lewat Pillow: metadata dan muatan tersembunyi terbuang.
 Folder: produk (foto produk), bukti (bukti bayar), foto (foto profil), terima (foto barang yang diterima)."""
-import base64, io, os, re, secrets
-from urllib.parse import urlparse
+import base64, io, os, secrets
 
 from PIL import Image, ImageOps
 from sqlalchemy import delete, select
@@ -18,13 +17,6 @@ Image.MAX_IMAGE_PIXELS = MAKS_PIKSEL           # tolak "decompression bomb" (dia
 
 class PenyimpanGambar(Layanan):
     HEADER = {'data:image/jpeg;base64', 'data:image/png;base64', 'data:image/webp;base64'}
-    MAKS_PIKSEL = MAKS_PIKSEL
-    # URL https eksternal: tanpa kutip, kurung sudut, backtick, atau backslash (mencegah injeksi atribut HTML)
-    URL_HTTPS = re.compile(r'^https://[^\s"\'<>`\\]{4,480}$')
-
-    @staticmethod
-    def _magic_ok(b):
-        return b[:3] == b'\xff\xd8\xff' or b[:8] == b'\x89PNG\r\n\x1a\n' or (b[:4] == b'RIFF' and b[8:12] == b'WEBP')
 
     def simpan_data_url(self, data_url, folder, sisi=1200):
         """Simpan data-URL gambar -> '/media/<folder>/<acak>.jpg' (path relatif yang disimpan di DB)."""
@@ -36,10 +28,9 @@ class PenyimpanGambar(Layanan):
         try: raw = base64.b64decode(b64, validate=True)
         except ValueError: raise ApiError('Gambar tidak valid.') from None
         if len(raw) > maks: raise ApiError(f"Ukuran maksimal {self.cfg['MAKS_MB']} MB.")
-        if not self._magic_ok(raw): raise ApiError('Isi file bukan gambar yang valid.')
         try:
-            im = Image.open(io.BytesIO(raw))
-            if im.width * im.height > self.MAKS_PIKSEL: raise ApiError('Dimensi gambar terlalu besar.')
+            im = Image.open(io.BytesIO(raw), formats=('JPEG', 'PNG', 'WEBP'))
+            if im.width * im.height > MAKS_PIKSEL: raise ApiError('Dimensi gambar terlalu besar.')
             im.load()
             im = ImageOps.exif_transpose(im)             # hormati orientasi EXIF (foto HP) sebelum metadata dibuang
         except ApiError: raise
@@ -81,19 +72,12 @@ class PenyimpanGambar(Layanan):
         try: os.remove(os.path.join(self.cfg['UPLOAD_DIR'], folder, nama))     # sisa berkas lama di disk (bila ada)
         except OSError: pass
 
-    def selesaikan(self, nilai, folder, saat_ini=None, boleh_url=True):
-        """Untuk foto produk/profil: terima data-URL (disimpan), media milik kita, atau URL https.
-        Path media HANYA diterima bila sama dengan nilai yang sedang tersimpan (`saat_ini`). Tanpa aturan ini pengguna
-        bisa menunjuk berkas milik orang lain (foto produk, bukti bayar) lalu memicu penghapusannya lewat hapus()."""
+    def selesaikan(self, nilai, folder, saat_ini=None):
+        """Untuk foto produk/profil: unggahan baru (data-URL) disimpan; selain itu nilainya harus sama dengan yang sedang tersimpan (`saat_ini`).
+        Tanpa aturan ini pengguna bisa menunjuk berkas milik orang lain (foto produk, bukti bayar) lalu memicu penghapusannya lewat hapus()."""
         if not isinstance(nilai, str) or not nilai: raise ApiError('Gambar wajib diisi.')
         if nilai.startswith('data:'): return self.simpan_data_url(nilai, folder)
         base = self.cfg['PUBLIC_BASE_URL']
         rel = nilai[len(base):] if base and nilai.startswith(base + '/media/') else nilai
-        if UrlMedia.sah(rel):
-            if saat_ini and rel == saat_ini and rel.startswith(f'/media/{folder}/'): return rel
-            raise ApiError('Gambar tidak valid (unggah ulang gambarnya).')
-        if boleh_url and self.URL_HTTPS.match(nilai):
-            host = (urlparse(nilai).hostname or '').lower()
-            if host not in self.cfg['GAMBAR_HOST_BOLEH']: raise ApiError('Host gambar tidak diizinkan. Unggah gambarnya langsung.')
-            return nilai
-        raise ApiError('Gambar tidak valid (gunakan URL https atau unggah gambar).' if boleh_url else 'Gambar tidak valid (unggah file JPG, PNG, atau WEBP).')
+        if rel == saat_ini: return rel
+        raise ApiError('Gambar tidak valid (unggah file JPG, PNG, atau WEBP).')
