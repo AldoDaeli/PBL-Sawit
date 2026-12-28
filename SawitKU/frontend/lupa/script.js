@@ -1,16 +1,10 @@
 'use strict';
-let email = '', jeda = 0, timer = null;
-function hitungMundur(d) {
-  clearInterval(timer); jeda = d; const b = $('#ulang');
-  const t = () => { b.disabled = jeda > 0; b.textContent = jeda > 0 ? `Kirim ulang kode (${jeda} dtk)` : 'Kirim ulang kode'; };
-  t(); timer = setInterval(() => { jeda--; t(); if (jeda <= 0) clearInterval(timer); }, 1000);
-}
+let email = '';
 async function kirim(btn, err) {
   err.textContent = ''; btn.disabled = true;
-  try { const d = await Api.lupaKirim(email); $('#f1').classList.add('hidden'); $('#f2').classList.remove('hidden'); hitungMundur(d.jeda);
-    $('#sub').textContent = `Jika ${email} terdaftar, kode 6 angka sudah dikirim (berlaku ${d.berlaku} menit). Cek juga folder spam.`; $('#kode').focus(); }
-  catch (x) { err.textContent = x.message; }
-  btn.disabled = false;
+  try { const d = await Api.lupaKirim(email); $('#f1').classList.add('hidden'); $('#f2').classList.remove('hidden');
+    $('#sub').textContent = `Jika ${email} terdaftar, kode 6 angka sudah dikirim (berlaku ${d.berlaku} menit). Cek juga folder spam.`; $('#kode').focus(); btn.disabled = false; jedaTombol($('#ulang'), d.jeda); }
+  catch (x) { err.textContent = x.message; btn.disabled = false; }
 }
 $('#f1').onsubmit = e => { e.preventDefault(); email = $('#email').value.trim().toLowerCase(); if (!K.email(email)) return $('#err1').textContent = 'Format email tidak valid.'; kirim($('#b1'), $('#err1')); };
 $('#ulang').onclick = () => kirim($('#ulang'), $('#err2'));
