@@ -9,10 +9,10 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from ..util import UrlMedia, baca_json, now_ms
 from .akun import Pengguna
-from .dasar import ModelDasar, tabel
+from .dasar import Base, tabel
 
 
-class Produk(ModelDasar):
+class Produk(Base):
     """Barang dagangan. Stok dikurangi/dikembalikan lewat UPDATE atomik agar aman dari balapan antar request."""
     __tablename__ = 'produk'
     __table_args__ = tabel(CheckConstraint('harga >= 0', name='ck_produk_harga'), CheckConstraint('stok >= 0', name='ck_produk_stok'),
@@ -68,7 +68,7 @@ class Produk(ModelDasar):
                 'gambar': UrlMedia.keluar(self.gambar), 'deskripsi': self.deskripsi, 'spesifikasi': self.daftar_spek, 'dibuat': self.dibuat}
 
 
-class Favorit(ModelDasar):
+class Favorit(Base):
     __tablename__ = 'favorit'
     __table_args__ = tabel()
 
@@ -76,7 +76,7 @@ class Favorit(ModelDasar):
     produk_id: Mapped[int] = mapped_column(ForeignKey('produk.id', ondelete='CASCADE'), primary_key=True)
 
 
-class Keranjang(ModelDasar):
+class Keranjang(Base):
     __tablename__ = 'keranjang'
     __table_args__ = tabel(CheckConstraint('qty > 0', name='ck_keranjang_qty'))
 
@@ -89,7 +89,7 @@ class Keranjang(ModelDasar):
         return {'produkId': self.produk_id, 'qty': self.qty, 'p': self.produk.ke_dict()}
 
 
-class Ulasan(ModelDasar):
+class Ulasan(Base):
     """Ulasan satu pembeli untuk satu produk (unik per pasangan). Balasan pertama admin disimpan di baris ini; percakapan
     lanjutan admin <-> pemilik ulasan ada di `lanjutan`."""
     __tablename__ = 'ulasan'
@@ -129,7 +129,7 @@ class Ulasan(ModelDasar):
                 'lanjutan': [x.ke_dict() for x in self.lanjutan]}
 
 
-class UlasanBalas(ModelDasar):
+class UlasanBalas(Base):
     """Balasan lanjutan (bergantian admin dan pemilik ulasan)."""
     __tablename__ = 'ulasan_balas'
     __table_args__ = tabel(Index('idx_ulasan_balas', 'ulasan_id', 'id'))
