@@ -1,7 +1,6 @@
 'use strict';
 /* Halaman bayar: QR/VA dari Midtrans ditampilkan di sini, lalu pembeli WAJIB mengunggah bukti. Admin yang menyetujui. */
 const oid = Number(location.pathname.split('/').filter(Boolean).pop());   // /bayar/<id pesanan>
-const IKON_METODE = { qris: 'qr', bca: 'bank', bni: 'bank', bri: 'bank', permata: 'bank', mandiri: 'bank' };
 const STATUS_MIDTRANS = {
   pending: ['Menunggu pembayaran', 'bg-amber-100 text-amber-800'], settlement: ['Pembayaran terdeteksi', 'bg-brand-100 text-brand-800'], capture: ['Pembayaran terdeteksi', 'bg-brand-100 text-brand-800'],
   expire: ['Tagihan kedaluwarsa', 'bg-rose-100 text-rose-800'], cancel: ['Tagihan dibatalkan', 'bg-rose-100 text-rose-800'], deny: ['Ditolak Midtrans', 'bg-rose-100 text-rose-800'], failure: ['Gagal', 'bg-rose-100 text-rose-800'],
@@ -45,15 +44,14 @@ document.addEventListener('click', async e => {
     case 'salin': Toast.ok(await K.salin(a.dataset.teks) ? 'Disalin.' : 'Tidak bisa menyalin, salin manual.'); break;
     case 'salin-total': Toast.ok(await K.salin(String(pesanan.total)) ? 'Nominal disalin.' : 'Tidak bisa menyalin, salin manual.'); break;
     case 'cek': { a.disabled = true; try { pesanan = await Api.cekTagihan(oid); tampilkanTagihan(pesanan); const s = pesanan.midtrans && pesanan.midtrans.status;
-        Toast.ok(['settlement', 'capture'].includes(s) ? 'Pembayaran terdeteksi. Unggah bukti agar admin bisa memeriksa.' : 'Belum ada pembayaran yang terdeteksi.'); } finally { a.disabled = false; } break; }
+        Toast.ok(TERBAYAR.includes(s) ? 'Pembayaran terdeteksi. Unggah bukti agar admin bisa memeriksa.' : 'Belum ada pembayaran yang terdeteksi.'); } finally { a.disabled = false; } break; }
     case 'ganti': await gantiMetode(); break;
   } } catch (er) { Toast.err(er.message); }
 });
 document.addEventListener('change', async e => {
   if (e.target.id !== 'bk-file') return;
-  const f = e.target.files[0], er = await K.cekGambar(f), p = $('#bk-prev'); $('#bk-err').textContent = er || ''; $('#bk-kirim').disabled = true; bukti = null;
-  if (er) { p.classList.add('hidden'); e.target.value = ''; return; }
-  try { bukti = await K.kecilkan(f); p.src = bukti; p.classList.remove('hidden'); $('#bk-kirim').disabled = false; } catch (x) { $('#bk-err').textContent = x.message; }
+  const p = $('#bk-prev'); $('#bk-err').textContent = ''; $('#bk-kirim').disabled = true; bukti = null; p.classList.add('hidden');
+  try { bukti = await K.bacaFoto(e.target); p.src = bukti; p.classList.remove('hidden'); $('#bk-kirim').disabled = false; } catch (x) { $('#bk-err').textContent = x.message; }
 });
 document.addEventListener('click', async e => {
   const b = e.target.closest('#bk-kirim'); if (!b || !bukti) return; b.disabled = true; b.textContent = 'Mengirim...';
