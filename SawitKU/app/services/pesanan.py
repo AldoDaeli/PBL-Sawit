@@ -1,17 +1,19 @@
 """Pesanan: checkout, riwayat, batal, konfirmasi terima, pelacakan, sapu berkala, dan sisi admin (verifikasi, kirim, tandai tiba)."""
-import re
+import logging, re
 
 from sqlalchemy import delete, func, or_, select, update
 from sqlalchemy.orm import selectinload
 
 from ..errors import ApiError, Konflik, TidakDitemukan
-from ..models import Keranjang, LogAudit, Pesanan, PesananItem, Produk, Sesi, StatusPesanan
+from ..models import Keranjang, LogAudit, OtpDaftar, Pesanan, PesananItem, Produk, Sesi, StatusPesanan
 from ..util import now_ms
 from ..diskon import Baris
 from ..validator import Alamat
 from .dasar import Layanan
 from .gambar import PenyimpanGambar
 from .voucher import VoucherService
+
+log = logging.getLogger('sawitku')
 
 
 class PesananService(Layanan):
@@ -23,14 +25,12 @@ class PesananService(Layanan):
 
     def milik(self, oid, uid):
         """Pesanan milik pengguna (dikunci untuk diubah) atau 404."""
-        o = self.kunci_baris(Pesanan, Pesanan.id == oid, Pesanan.user_id == uid)
-        if o is None: raise TidakDitemukan('Pesanan tidak ditemukan.')
-        return o
+        return self.kunci_baris(Pesanan, Pesanan.id == oid, Pesanan.user_id == uid, pesan='Pesanan tidak ditemukan.')
 
     # ---------------- Sapu berkala ----------------
     def sapu(self, paksa=False):
         """Pekerjaan berkala: (1) batalkan pesanan yang lewat batas bayar, (2) selesaikan otomatis pesanan yang sudah ditandai tiba
-        dan tidak dikonfirmasi pembeli dalam AUTO_TERIMA_JAM, (3) buang sesi kedaluwarsa. Dipanggil dari endpoint terkait (dibatasi
+        dan tidak dikonfirmasi pembeli dalam AUTO_TERIMA_JAM, (3) buang sesi kedaluwarsa dan pendaftaran basi. Dipanggil dari endpoint terkait (dibatasi
         frekuensinya); idempoten & aman dijalankan bersamaan berkat FOR UPDATE."""
         sekarang = now_ms()
         if not paksa and sekarang - PesananService._sapu_terakhir < self.cfg['SWEEP_INTERVAL_MS']: return
@@ -50,6 +50,7 @@ class PesananService(Layanan):
         for oid in otomatis:
             self.audit.catat('pesanan.selesai_otomatis', None, f'pesanan#{oid}', {'alasan': 'tidak dikonfirmasi pembeli'}, peran='sistem')
         self.sesi.execute(delete(Sesi).where(Sesi.kedaluwarsa < sekarang))
+        self.sesi.execute(delete(OtpDaftar).where(OtpDaftar.dibuat < sekarang - 86_400_000))
         if self.cfg['LOG_HARI'] > 0:
             self.sesi.execute(delete(LogAudit).where(LogAudit.waktu < sekarang - self.cfg['LOG_HARI'] * 86_400_000))
         self.k.simpan()   # simpan sekarang: pembatalan otomatis tidak boleh ikut ter-rollback bila request ini berakhir dengan galat
@@ -157,13 +158,9 @@ class PesananService(Layanan):
         o = self.kunci_baris(Pesanan, Pesanan.id == oid)
         if not o or not o.menunggu_verifikasi(): raise Konflik('Pesanan tidak menunggu verifikasi.')
         if b.setuju is True:
-            midtrans = self.kontainer.midtrans
-            if o.midtrans_id and midtrans.aktif:       # perbarui status Midtrans dulu agar pendapatan di grafik (hanya yang lunas) akurat
-                try:
-                    d = midtrans.status(o.midtrans_id)
-                    if d.get('transaction_status') and int(float(d.get('gross_amount') or 0)) == int(o.total):
-                        o.catat_status_midtrans(d['transaction_status'])
-                except Exception: pass                  # gagal cek tidak menghalangi persetujuan; admin bisa klik "Cek status"
+            from .pembayaran import PembayaranService
+            try: self.lain(PembayaranService).sinkron(o)      # status Midtrans terbaru, agar pendapatan di grafik (hanya yang lunas) akurat
+            except Exception: log.warning('Cek Midtrans gagal saat verifikasi pesanan=%s', o.id)      # tidak menghalangi persetujuan; admin bisa klik "Cek status"
             o.tandai_lunas(self.sesi)
             self.audit.catat('pesanan.verifikasi_setuju', adm, f'pesanan#{oid}', {'total': o.total, 'pembeli_id': o.user_id,
                                                                                  'status_midtrans': o.midtrans_status or '-', 'metode': o.metode})
