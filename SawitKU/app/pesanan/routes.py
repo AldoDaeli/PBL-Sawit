@@ -2,7 +2,7 @@
 from flask import request
 
 from ..blueprint_api import BlueprintApi, ok
-from ..schemas import CheckoutIn, TerimaIn, badan
+from ..schemas import badan
 from ..services.keamanan import wajib
 from ..services.pesanan import PesananService
 
@@ -14,7 +14,7 @@ pelanggan = wajib('customer')
 @pelanggan
 def checkout(u):
     """Body wajib berisi alamat tujuan (penerima, telepon, alamat, kota, kodePos), metode bayar, dan opsional simpan=true."""
-    return ok(PesananService().checkout(u, badan(CheckoutIn)))
+    return ok(PesananService().checkout(u, badan()))
 
 
 @pesanan_bp.get('/pesanan/saya', tags=['Pesanan'])
@@ -40,7 +40,7 @@ def batal(u, oid):
 @pelanggan
 def terima(u, oid):
     """Pembeli boleh melampirkan foto barang yang tiba. Tanpa konfirmasi, pesanan selesai otomatis setelah AUTO_TERIMA_JAM."""
-    PesananService().terima(u, oid, badan(TerimaIn, wajib=False))
+    PesananService().terima(u, oid, badan(wajib=False))
     return ok()
 
 
