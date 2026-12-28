@@ -1,6 +1,9 @@
 # PBL-Sawit
 Project Based Learning-304
 
+## Manager Proyek
+
+- Muhammad Idris, S.Tr., M.Tr.Kom
 
 ## Tim Pengembang
 
