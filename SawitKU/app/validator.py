@@ -9,15 +9,16 @@ from .util import Teks
 
 
 class Validator:
-    _USERNAME = re.compile(r'^[a-zA-Z0-9_]{4,20}$')
-    _EMAIL = re.compile(r'^[^\s@]+@[^\s@]+\.[^\s@]{2,}$')
+    # Dipakai dengan fullmatch: `$` + match() meloloskan newline di akhir ("admin\n" tampil sebagai admin)
+    _USERNAME = re.compile(r'[a-zA-Z0-9_]{4,20}')
+    _EMAIL = re.compile(r'[^\s@,;:<>()"]+@[^\s@,;:<>()"]+\.[^\s@,;:<>()"]{2,}')     # "x,korban@mail.com" dibaca SMTP sebagai dua penerima
     _OTP = re.compile(r'\d{6}')
 
     @classmethod
-    def username_ok(cls, u): return isinstance(u, str) and bool(cls._USERNAME.match(u))
+    def username_ok(cls, u): return isinstance(u, str) and bool(cls._USERNAME.fullmatch(u))
 
     @classmethod
-    def email_ok(cls, e): return isinstance(e, str) and bool(cls._EMAIL.match(e)) and len(e) <= 100
+    def email_ok(cls, e): return isinstance(e, str) and bool(cls._EMAIL.fullmatch(e)) and len(e) <= 100
 
     @staticmethod
     def password_ok(p): return isinstance(p, str) and 8 <= len(p) <= 64 and bool(re.search('[a-zA-Z]', p)) and bool(re.search(r'\d', p))
@@ -30,17 +31,8 @@ class Validator:
         return kode
 
     @staticmethod
-    def to_int(v, pesan):
-        """Ubah ke bilangan bulat (pecahan dibulatkan ke bawah); tolak bool, NaN, tak hingga, dan teks non-angka."""
-        if isinstance(v, bool): raise ApiError(pesan)
-        try: f = float(v)
-        except (TypeError, ValueError): raise ApiError(pesan) from None
-        if not math.isfinite(f): raise ApiError(pesan)
-        return int(f)
-
-    @staticmethod
     def bulat(v, pesan):
-        """Bilangan bulat KETAT (untuk nilai uang & persen): 12, 12.0, dan '12' diterima; 12.5, '1e3', bool, NaN ditolak."""
+        """Bilangan bulat KETAT: 12, 12.0, dan '12' diterima; 12.5, '1e3', bool, NaN ditolak."""
         if isinstance(v, bool): raise ApiError(pesan)
         if isinstance(v, int): return v
         if isinstance(v, float) and math.isfinite(v) and v.is_integer(): return int(v)
