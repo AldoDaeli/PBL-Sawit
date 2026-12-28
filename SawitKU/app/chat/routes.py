@@ -2,7 +2,7 @@
 from flask import request
 
 from ..blueprint_api import BlueprintApi, ok
-from ..schemas import ChatIn, badan
+from ..schemas import badan
 from ..services.chat import ChatService
 from ..services.keamanan import wajib
 
@@ -25,4 +25,4 @@ def chat_belum_saya(u):
 @chat_bp.post('', status_code=201, tags=['Chat'])
 @pelanggan
 def chat_kirim(u):
-    return ok(ChatService().kirim(u, badan(ChatIn)))
+    return ok(ChatService().kirim(u, badan()))
