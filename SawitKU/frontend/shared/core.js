@@ -3,8 +3,7 @@
    Pembagian tugas: HTML (struktur) ada di <template> tiap halaman, JS hanya mengisi data lewat T (lihat bagian "Binder template").
    Semua fungsi Api bersifat asinkron (return Promise): panggil dengan `await`. */
 const ROOT = '/';   // semua tautan memakai URL pendek dari akar situs: /masuk, /daftar, /dashboard, /admin, /produk/<id>
-const CFG = { SESI_MENIT: 20, MAKS_GAGAL: 5, BLOKIR_MENIT: 5, BATAS_BAYAR_JAM: 24, AUTO_TERIMA_JAM: 24, MAKS_MB: 2 };
-const KATEGORI = ['Tanaman Hias Daun', 'Tanaman Berbunga', 'Sukulen & Kaktus', 'Tanaman Gantung', 'Pot & Media Tanam', 'Perawatan'];   // sama dengan backend (app/config.py)
+const CFG = { SESI_MENIT: 20, AUTO_TERIMA_JAM: 24, MAKS_MB: 2 };   // samakan dengan .env bila diubah
 const NEXT = { landing: '', customer: 'dashboard', admin: 'admin' };   // dipakai sebagai ROOT + NEXT[x]
 const STATUS = {
   menunggu_bayar: ['Menunggu Pembayaran', 'proses', 'bg-amber-100 text-amber-800'],
@@ -14,6 +13,8 @@ const STATUS = {
   selesai: ['Selesai', 'selesai', 'bg-brand-100 text-brand-800'],
   dibatalkan: ['Dibatalkan', 'batal', 'bg-rose-100 text-rose-800'],
 };
+const TERBAYAR = ['settlement', 'capture'];   // status Midtrans yang berarti dana sudah masuk
+const IKON_METODE = { qris: 'qr', bca: 'bank', bni: 'bank', bri: 'bank', permata: 'bank', mandiri: 'bank' };
 const namaStatus = o => o.status === 'dikirim' && o.waktu && o.waktu.sampai ? 'Barang Tiba' : STATUS[o.status][0];
 
 /* ---------- Keamanan ---------- */
@@ -25,10 +26,10 @@ const K = {
   password: p => p.length >= 8 && p.length <= 64 && /[a-zA-Z]/.test(p) && /\d/.test(p),
   skorPassword: p => [p.length >= 8, /[a-z]/.test(p) && /[A-Z]/.test(p), /\d/.test(p), /[^A-Za-z0-9]/.test(p)].filter(Boolean).length,
   // Validasi file: tipe MIME, ekstensi, ukuran, dan magic bytes (isi sebenarnya harus gambar)
-  async cekGambar(f, maxMB = CFG.MAKS_MB) {
+  async cekGambar(f) {
     if (!f) return 'Pilih file terlebih dahulu.';
     if (!/\.(jpe?g|png|webp)$/i.test(f.name) || !['image/jpeg', 'image/png', 'image/webp'].includes(f.type)) return 'Hanya file JPG, PNG, atau WEBP.';
-    if (f.size > maxMB * 1048576) return `Ukuran maksimal ${maxMB} MB.`;
+    if (f.size > CFG.MAKS_MB * 1048576) return `Ukuran maksimal ${CFG.MAKS_MB} MB.`;
     const h = [...new Uint8Array(await f.slice(0, 12).arrayBuffer())].map(x => x.toString(16).padStart(2, '0')).join('');
     return (h.startsWith('ffd8ff') || h.startsWith('89504e47') || (h.startsWith('52494646') && h.slice(16, 24) === '57454250')) ? null : 'Isi file bukan gambar yang valid.';
   },
@@ -41,6 +42,12 @@ const K = {
         URL.revokeObjectURL(u); ok(c.toDataURL('image/jpeg', .82)); };
       im.onerror = () => { URL.revokeObjectURL(u); no(new Error('Gambar tidak dapat dibaca.')); }; im.src = u;
     });
+  },
+  // Berkas dari <input type=file> -> data-URL siap kirim. File tidak valid: input dikosongkan dan galat dilempar.
+  async bacaFoto(input, sisi) {
+    const f = input.files[0], galat = await K.cekGambar(f);
+    if (galat) { input.value = ''; throw new Error(galat); }
+    return K.kecilkan(f, sisi);
   },
   // Salin teks ke clipboard (dengan cadangan untuk konteks tanpa Clipboard API)
   async salin(teks) {
@@ -187,7 +194,7 @@ const Api = {
   cekTagihan: id => Api._req('POST', `/pesanan/${id}/pembayaran/cek`),
   kirimBukti: (id, bukti) => Api._req('POST', `/pesanan/${id}/bukti`, { bukti }),
   kirimUlasan: (pid, rating, teks) => Api._req('POST', '/ulasan', { produkId: pid, rating, teks }),
-  async sudahUlas(pid) { return Sesi.user() && pid != null ? (await this._req('GET', '/ulasan/sudah/' + pid)).sudah : false; },
+  sudahUlas: () => Api._req('GET', '/ulasan/sudah'),   // -> [id produk]
   async profil({ username, email, foto, telepon, alamat, kota, kodePos }) {
     const b = { username, email, telepon, alamat, kota, kodePos }; if (foto) b.foto = foto;   // kunci yang undefined tidak terkirim
     const u = await this._req('PUT', '/profil', b); Sesi.simpanUser(u); return u;
@@ -226,8 +233,13 @@ const I = (n, c = 'w-5 h-5') => `<svg class="ic ${c}" aria-hidden="true"><use hr
 const ikon = (akar = document) => $$('[data-ikon]', akar).forEach(e => { if (!e.dataset.sudah) { e.dataset.sudah = 1; e.insertAdjacentHTML('afterbegin', I(e.dataset.ikon, e.dataset.kelas || 'w-5 h-5')); } });
 // Bintang rating 1-5 (nilai dibulatkan). Produk tanpa ulasan ditampilkan "Belum ada ulasan" oleh template (data-ifnot="jumlahUlasan")
 const bintang = r => { const p = Math.round(r || 0); return `<span class="bintang" role="img" aria-label="Rating ${r || 0} dari 5">${[1, 2, 3, 4, 5].map(i => `<svg class="ic ic-isi ${i > p ? 'mati' : ''}" aria-hidden="true"><use href="/shared/icons.svg#star"/></svg>`).join('')}</span>`; };
-const avatar = (u, c = 'w-10 h-10') => u.foto && K.url(u.foto) ? `<img src="${K.url(u.foto)}" alt="" class="${c} rounded-full object-cover">` : `<span class="${c} rounded-full bg-brand-600 text-white grid place-items-center font-bold uppercase shrink-0">${K.esc(u.username[0])}</span>`;
-const badgeStatus = o => `<span class="lencana ${STATUS[o.status][2]}">${K.esc(namaStatus(o))}</span>`;
+const avatar = (u, c = 'w-10 h-10') => u.foto && K.url(u.foto) ? `<img src="${K.esc(u.foto)}" alt="" class="${c} rounded-full object-cover">` : `<span class="${c} rounded-full bg-brand-600 text-white grid place-items-center font-bold uppercase shrink-0">${K.esc(u.username[0])}</span>`;
+// Tombol "kirim ulang kode": nonaktif sampai jeda dari server habis
+function jedaTombol(b, detik) {
+  clearInterval(b._jeda);
+  const t = () => { b.disabled = detik > 0; b.textContent = detik > 0 ? `Kirim ulang kode (${detik} dtk)` : 'Kirim ulang kode'; if (detik-- <= 0) clearInterval(b._jeda); };
+  b._jeda = setInterval(t, 1000); t();
+}
 
 /* ---------- Binder template ----------
    HTML hidup di <template id="t-..."> pada berkas .html; JS hanya memanggil T.klon('t-...', data). Atribut:
@@ -238,10 +250,10 @@ const badgeStatus = o => `<span class="lencana ${STATUS[o.status][2]}">${K.esc(n
      <template data-each="jalur">   ulangi isinya untuk tiap anggota larik
    Semua nilai masuk lewat textContent / setAttribute, tidak pernah innerHTML, jadi data pengguna tidak bisa menjadi XSS. */
 const T = {
-  filter: { rp: v => rp(v || 0), tgl: v => v ? tgl(v) : '', wkt, n: v => Number(v || 0).toLocaleString('id-ID'), rating: v => Number(v || 0).toFixed(1), status: v => STATUS[v] ? STATUS[v][0] : v },
+  filter: { rp: v => rp(v || 0), tgl: v => v ? tgl(v) : '', wkt, n: v => Number(v || 0).toLocaleString('id-ID'), rating: v => Number(v || 0).toFixed(1) },
   ambil(d, ekspr) {
     const [jalur, ...fs] = String(ekspr).trim().split('|'); let v = jalur === '.' ? d : jalur.split('.').reduce((a, k) => a == null ? undefined : a[k], d);
-    for (const f of fs) v = (T.filter[f.trim()] || (x => x))(v, d); return v;
+    for (const f of fs) v = T.filter[f.trim()](v); return v;
   },
   _tpl: (s, d) => String(s).replace(/\{([^}]+)\}/g, (_, e) => { const v = T.ambil(d, e); return v == null ? '' : v; }),
   isi(akar, d) {
@@ -249,7 +261,7 @@ const T = {
     for (const el of semua) {
       if (el !== akar && !akar.contains(el)) continue;          // sudah terhapus bersama induknya
       if (el.tagName === 'TEMPLATE' && el.hasAttribute('data-each')) {
-        for (const item of T.ambil(d, el.getAttribute('data-each')) || []) { const f = el.content.cloneNode(true); T.isi(f, { ...d, ...item, _induk: d }); el.before(f); }
+        for (const item of T.ambil(d, el.getAttribute('data-each')) || []) { const f = el.content.cloneNode(true); T.isi(f, { ...d, ...item }); el.before(f); }
         el.remove(); continue;
       }
       if (el.hasAttribute('data-if') && !T.ambil(d, el.getAttribute('data-if'))) { el.remove(); continue; }
@@ -269,7 +281,7 @@ const T = {
   },
   klon(id, d = {}) { const t = document.getElementById(id); if (!t) throw new Error('Template tidak ada: ' + id); const f = t.content.cloneNode(true); T.isi(f, d); ikon(f); return f; },
   satu(id, d) { return T.klon(id, d).firstElementChild; },
-  daftar(induk, id, larik, kosongId) { induk.replaceChildren(...(larik.length ? larik.map((x, i) => { const e = T.satu(id, { ...x, _i: i }); e.style.animationDelay = Math.min(i, 10) * 45 + 'ms'; return e; }) : kosongId ? [T.satu(kosongId, {})] : [])); },
+  daftar(induk, id, larik) { induk.replaceChildren(...larik.map((x, i) => { const e = T.satu(id, x); e.style.animationDelay = Math.min(i, 10) * 45 + 'ms'; return e; })); },
 };
 
 const Toast = {
@@ -283,18 +295,16 @@ const Toast = {
   ok: m => Toast.tampil(m), err: m => Toast.tampil(m, 'err'),
 };
 const Modal = {
-  // `isi` = string HTML statis ATAU Node/DocumentFragment dari T.klon (disarankan)
-  buka(isi, lebar = 'max-w-lg') {
+  dari(id, d, lebar = 'max-w-lg') {
     const m = document.createElement('div'); m.className = 'fixed inset-0 z-[90] grid place-items-center p-4 animate-fade-in';
     const lat = document.createElement('div'); lat.dataset.tutup = ''; lat.className = 'absolute inset-0 bg-slate-900/50 backdrop-blur-sm';
     const kotak = document.createElement('div'); kotak.className = `relative bg-white rounded-2xl shadow-2xl w-full ${lebar} max-h-[90vh] overflow-y-auto animate-pop`; kotak.setAttribute('role', 'dialog'); kotak.setAttribute('aria-modal', 'true');
-    if (typeof isi === 'string') kotak.innerHTML = isi; else kotak.append(isi);
+    kotak.append(T.klon(id, d));
     m.append(lat, kotak);
     const tutup = () => { m.remove(); removeEventListener('keydown', esc); }, esc = e => e.key === 'Escape' && tutup();
     m.addEventListener('click', e => { if (e.target.closest('[data-tutup]')) tutup(); }); addEventListener('keydown', esc); document.body.append(m); m.tutup = tutup;
     const f = $('[autofocus],input,textarea,select,button:not([data-tutup])', kotak); if (f) f.focus({ preventScroll: true }); return m;
   },
-  dari: (id, d, lebar) => Modal.buka(T.klon(id, d), lebar),
   konfirmasi(pesan, tombol = 'Ya, lanjutkan') {
     return new Promise(ok => { const m = this.dari('t-konfirmasi', { pesan, tombol }, 'max-w-sm');
       $('[data-ya]', m).onclick = () => { m.tutup(); ok(true); }; m.addEventListener('click', e => e.target.closest('[data-tutup]') && ok(false)); });
@@ -404,10 +414,20 @@ const Dash = {
       if (!desktop()) { side.classList.remove('open'); ov.classList.add('hidden'); }
     };
     addEventListener('hashchange', tampil); tampil();
-    $$('.js-user').forEach(e => e.textContent = user.username); $$('.js-avatar').forEach(e => e.innerHTML = avatar(user, 'w-full h-full'));
+    this.segarkanAvatar(user);
   },
   segarkanAvatar(user) { $$('.js-avatar').forEach(e => e.innerHTML = avatar(user, 'w-full h-full')); $$('.js-user').forEach(e => e.textContent = user.username); },
+  // Angka kecil pada item menu (0 = hilang)
+  pin(sec, n) { const a = $(`.nav-item[data-sec="${sec}"]`); let p = $('.pin', a); if (!n) return p && p.remove(); if (!p) { p = document.createElement('span'); p.className = 'pin'; a.append(p); } p.textContent = n > 99 ? '99+' : n; },
 };
+// Potongan dashboard yang sama untuk customer & admin (template di _dashboard.html)
+const tabs = (map, cur, aksi) => Object.entries(map).map(([kode, nama]) => T.satu('t-tab', { kode, nama, aksi, aktif: kode === cur }));
+const stat = (warna, judul, nilai, ket, rp = false) => T.satu('t-stat', { warna, judul, nilai, ket, rp: rp ? '1' : '' });
+const kosong = (teks, tombol, href) => T.satu('t-kosong', { teks, tombol, href });
+const hitungAngka = root => $$('[data-hitung]', root).forEach(e => Animasi.hitung(e, +e.dataset.hitung, e.dataset.rp ? rp : undefined));
+const donatStatus = (el, os) => { const g = { selesai: 0, proses: 0, batal: 0 }; os.forEach(o => g[STATUS[o.status][1]]++);
+  Grafik.donut(el, [{ label: 'Selesai', nilai: g.selesai, warna: '#38995e' }, { label: 'Dalam proses', nilai: g.proses, warna: '#f7c948' }, { label: 'Dibatalkan', nilai: g.batal, warna: '#fb7185' }], ' pesanan'); };
+
 
 /* ---------- Lacak paket (dipakai dashboard customer & admin): cari nomor pesanan atau resi -> linimasa status ----------
    Markup ada di <template id="t-lacak"> dan <template id="t-lacak-form"> pada halaman yang memakainya. */
