@@ -127,8 +127,29 @@ document.addEventListener('click', async e => {
     case 'favCart': await Api.kerAdd(id, 1); Toast.ok('Ditambahkan ke keranjang.'); badgeNav(); break;
     case 'favHapus': await Api.favToggle(id); R.favorit(); break; } } catch (er) { Toast.err(er.message); }
 });
-$('#pf-file').onchange = async e => { $('#pf-err').textContent = ''; fotoBaru = null;
-  try { fotoBaru = await K.bacaFoto(e.target, 320); $('#pf-foto').innerHTML = avatar({ ...user, foto: fotoBaru }, 'w-full h-full text-3xl'); } catch (x) { $('#pf-err').textContent = x.message; } };
+/* ---- Atur foto profil: geser & zoom. Isi kanvas 320x320 itulah yang disimpan. ---- */
+async function aturFoto(f) {
+  const im = new Image(); im.src = URL.createObjectURL(f);
+  try { await im.decode(); } catch { throw new Error('Gambar tidak dapat dibaca.'); } finally { URL.revokeObjectURL(im.src); }
+  const m = Modal.dari('t-foto', {}, 'max-w-sm'), c = $('#ft-kanvas', m), k = c.getContext('2d'), zoom = $('#ft-zoom', m);
+  let x = im.width / 2, y = im.height / 2, sisi, lama;       // titik tengah dan sisi potongan, dalam piksel foto asli
+  const batas = (v, maks) => Math.min(maks - sisi / 2, Math.max(sisi / 2, v));
+  const gambar = (dx = 0, dy = 0) => {                       // dx, dy: geseran di layar
+    sisi = Math.min(im.width, im.height) / zoom.value;
+    x = batas(x - dx * sisi / c.clientWidth, im.width); y = batas(y - dy * sisi / c.clientWidth, im.height);
+    k.fillStyle = '#fff'; k.fillRect(0, 0, c.width, c.height); k.imageSmoothingQuality = 'high';      // latar putih untuk PNG transparan
+    k.drawImage(im, x - sisi / 2, y - sisi / 2, sisi, sisi, 0, 0, c.width, c.height); };
+  zoom.oninput = () => gambar();
+  c.onwheel = e => { e.preventDefault(); zoom.value = +zoom.value - e.deltaY / 500; gambar(); };
+  c.onpointerdown = e => { if (e.isPrimary) { c.setPointerCapture(e.pointerId); lama = e; } };
+  c.onpointermove = e => { if (c.hasPointerCapture(e.pointerId)) { gambar(e.clientX - lama.clientX, e.clientY - lama.clientY); lama = e; } };
+  c.onkeydown = e => { const g = { ArrowLeft: [-8, 0], ArrowRight: [8, 0], ArrowUp: [0, -8], ArrowDown: [0, 8] }[e.key]; if (g) { e.preventDefault(); gambar(...g); } };
+  $('#ft-ok', m).onclick = () => { fotoBaru = c.toDataURL('image/jpeg', .9); $('#pf-foto').innerHTML = avatar({ ...user, foto: fotoBaru }, 'w-full h-full text-3xl'); m.tutup(); Toast.ok('Klik "Simpan perubahan" untuk menyimpan foto.'); };
+  gambar();
+}
+$('#pf-file').onchange = async e => {
+  const f = e.target.files[0], galat = await K.cekGambar(f); e.target.value = '';       // dikosongkan agar file yang sama bisa dipilih lagi
+  try { if (galat) throw new Error(galat); $('#pf-err').textContent = ''; await aturFoto(f); } catch (x) { $('#pf-err').textContent = x.message; } };
 $('#pf').onsubmit = async e => { e.preventDefault(); try { user = await Api.profil({ username: $('#pf-user').value.trim(), email: $('#pf-email').value.trim(), foto: fotoBaru,
     telepon: $('#pf-tel').value.trim(), alamat: $('#pf-alm').value.trim(), kota: $('#pf-kota').value.trim(), kodePos: $('#pf-pos').value.trim() }); fotoBaru = null; Dash.segarkanAvatar(user); $('#pf-err').textContent = ''; Toast.ok('Profil diperbarui.'); } catch (x) { $('#pf-err').textContent = x.message; } };
 $('#pf-ganti-email').onclick = () => {
