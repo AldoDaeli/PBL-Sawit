@@ -12,6 +12,8 @@ concurrency:
 
 env:
   IMAGE: ghcr.io/aldodaeli/sawitku
+  COMMIT: ${{ github.event.workflow_run.head_sha }}
+  APP_URL: https://sawitku.pbl-304.my.id/
 
 jobs:
   deploy:
@@ -29,7 +31,7 @@ jobs:
       - name: Checkout kode yang lolos CI
         uses: actions/checkout@v4
         with:
-          ref: ${{ github.event.workflow_run.head_sha }}
+          ref: ${{ env.COMMIT }}
 
       - name: Login ke GHCR
         uses: docker/login-action@v3
@@ -48,9 +50,11 @@ jobs:
           push: true
           tags: |
             ${{ env.IMAGE }}:latest
-            ${{ env.IMAGE }}:${{ github.event.workflow_run.head_sha }}
+            ${{ env.IMAGE }}:${{ env.COMMIT }}
+          # revision dipakai deploy-portainer.sh untuk memastikan container benar-benar memakai commit ini
           labels: |
             org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.revision=${{ env.COMMIT }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
@@ -62,57 +66,32 @@ jobs:
           tags: tag:ci
           args: --accept-routes
 
+      # web-2 baru disentuh kalau web-1 sudah terbukti jalan
       - name: Deploy web-server-1
-        run: |
-          curl -sSk -i -X POST --max-time 300 "${{ secrets.PORTAINER_WEBHOOK_WEB1 }}"
-          echo "Webhook web-1 terkirim"
-
-      - name: Health check setelah deploy web-server-1
+        run: bash .github/deploy-portainer.sh web-server-1
         env:
-          APP_URL: https://sawitku.pbl-304.my.id/
-        run: |
-          sleep 15
-          for i in $(seq 1 30); do
-            if curl -fsSL -o /dev/null --max-time 10 "$APP_URL"; then
-              echo "Situs sehat setelah deploy web-1"; exit 0
-            fi
-            echo "Menunggu situs... ($i/30)"; sleep 5
-          done
-          echo "Situs gagal health check setelah deploy web-1"; exit 1
+          PORTAINER_URL: ${{ secrets.PORTAINER_URL }}
+          PORTAINER_TOKEN: ${{ secrets.PORTAINER_TOKEN }}
 
       - name: Deploy web-server-2
-        run: |
-          curl -fsSk -X POST --max-time 300 "${{ secrets.PORTAINER_WEBHOOK_WEB2 }}"
-          echo "Webhook web-2 terkirim"
-
-      - name: Health check setelah deploy web-server-2
+        run: bash .github/deploy-portainer.sh web-server-2
         env:
-          APP_URL: https://sawitku.pbl-304.my.id/
-        run: |
-          sleep 15
-          for i in $(seq 1 30); do
-            if curl -fsSL -o /dev/null --max-time 10 "$APP_URL"; then
-              echo "Situs sehat setelah deploy web-2"; exit 0
-            fi
-            echo "Menunggu situs... ($i/30)"; sleep 5
-          done
-          echo "Situs gagal health check setelah deploy web-2"; exit 1
+          PORTAINER_URL: ${{ secrets.PORTAINER_URL }}
+          PORTAINER_TOKEN: ${{ secrets.PORTAINER_TOKEN }}
 
       - name: Notif Discord (sukses)
         if: success()
         env:
           DISCORD: ${{ secrets.DISCORD_WEBHOOK_DEPLOY }}
-          SHA: ${{ github.event.workflow_run.head_sha }}
         run: |
-          jq -n --arg c "✅ Deploy sawitku sukses ke web-1 dan web-2 (commit ${SHA:0:7})" '{content:$c}' \
+          jq -n --arg c "✅ Deploy sawitku sukses ke web-1 dan web-2 (commit ${COMMIT:0:7})" '{content:$c}' \
             | curl -fsS -H "Content-Type: application/json" -d @- "$DISCORD"
 
       - name: Notif Discord (gagal)
         if: failure()
         env:
           DISCORD: ${{ secrets.DISCORD_WEBHOOK_DEPLOY }}
-          SHA: ${{ github.event.workflow_run.head_sha }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
-          jq -n --arg c "❌ Deploy sawitku GAGAL (commit ${SHA:0:7}). Cek: $RUN_URL" '{content:$c}' \
+          jq -n --arg c "❌ Deploy sawitku GAGAL (commit ${COMMIT:0:7}). Cek: $RUN_URL" '{content:$c}' \
             | curl -fsS -H "Content-Type: application/json" -d @- "$DISCORD"
