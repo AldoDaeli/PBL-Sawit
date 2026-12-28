@@ -1,12 +1,11 @@
 """Akun: masuk/keluar, pendaftaran dengan OTP email, lupa password, dan profil (termasuk ganti email)."""
 import logging
 
-from sqlalchemy import delete, func, select
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy import func, select
 
 from ..errors import ApiError, Konflik, TerlaluBanyak, Terlarang, TidakDitemukan, TidakTerautentikasi
 from ..models import OtpDaftar, OtpEmail, OtpReset, Pengguna
-from ..util import KodeOtp, Sandi, now_ms
+from ..util import KodeOtp, Sandi
 from ..validator import Alamat, Validator
 from .audit import Pelaku
 from .dasar import Layanan
@@ -34,6 +33,30 @@ class AkunDasar(Layanan):
 
     def pengguna_dari_email(self, email):
         return self.sesi.scalar(select(Pengguna).where(func.lower(Pengguna.email) == email))
+
+    def kirim_kode(self, email, username, kode, **k):
+        """Email yang sudah punya akun: pemiliknya diberi tahu dan kode TIDAK dikirim; respons ke peminta tetap sama (anti-enumerasi)."""
+        surel = self.kontainer.email
+        if self.cari_email(email):
+            self.audit.catat('auth.daftar_email_ada', self.k.pengguna, 'email:' + email, {'email': email})
+            surel.kirim_info_sudah_terdaftar(email)
+        else: surel.kirim_kode(email, username, kode, **k)
+
+    def tolak_kode(self, p, label, target, detail, u=None):
+        """Catat satu kode salah; langsung di-commit agar hitungannya tidak ikut di-rollback."""
+        log.warning('OTP %s SALAH %sip=%s', label, f'user_id={u.id} ' if u else '', self.ip)
+        self.audit.catat('auth.otp_salah', u, target, detail)
+        p.salah += 1
+        self.k.simpan()
+
+    def periksa_kode(self, p, email, kode, *penolakan):
+        """Lempar galat bila `kode` tidak boleh dipakai. Ambil `p` dengan FOR UPDATE: tanpa kunci, tebakan serentak lolos dari hitungan."""
+        if p.sudah_kedaluwarsa(): raise ApiError('Kode OTP sudah kedaluwarsa. Minta kode baru.')
+        if p.terlalu_banyak_salah(): raise TerlaluBanyak('Terlalu banyak kode salah. Minta kode baru.')
+        if p.cocok(email, kode): return
+        self.tolak_kode(p, *penolakan)
+        sisa = p.sisa_percobaan()
+        raise ApiError(f'Kode OTP salah. Sisa percobaan: {sisa}.' if sisa > 0 else 'Kode OTP salah. Minta kode baru.')
 
     def info_otp(self, email):
         return {'berlaku': self.cfg['OTP_MENIT'], 'jeda': self.cfg['OTP_JEDA_DETIK'], **({'email': email} if email else {})}
@@ -77,17 +100,6 @@ class AuthService(AkunDasar):
         p.username, p.hash = username, hash_sandi
         return p.terbitkan(email, KodeOtp.buat(), kirim_n)
 
-    def _daftar_email_ada(self, email):
-        """Email sudah terdaftar: balasan ke peminta SAMA dengan pendaftaran baru ("kode dikirim"); pemilik akun diberi tahu lewat email.
-        Dibatasi satu email per OTP_JEDA_DETIK per alamat agar tidak bisa dipakai membanjiri kotak masuk korban."""
-        jeda, laju = self.cfg['OTP_JEDA_DETIK'], self.kontainer.laju
-        if laju.penuh('daftar_ada', 1, jeda, email): raise TerlaluBanyak(f'Kode sudah dikirim. Tunggu {jeda} detik sebelum mencoba lagi.')
-        laju.catat('daftar_ada', jeda, email)
-        pemilik = self.pengguna_dari_email(email)
-        if pemilik: self.kontainer.email.kirim_info_sudah_terdaftar(email, pemilik.username)
-        self.audit.catat('auth.daftar_email_ada', None, 'email:' + email, {'email': email})
-        return self.info_otp(email)
-
     def daftar(self, b):
         """Validasi data, simpan sebagai pendaftaran tertunda, kirim kode OTP ke email. Akun BELUM dibuat."""
         self.batasi_laju('daftar', self.cfg['LAJU_DAFTAR'], 600)
@@ -96,36 +108,26 @@ class AuthService(AkunDasar):
         if not Validator.email_ok(email): raise ApiError('Format email tidak valid.')
         if not Validator.password_ok(pw): raise ApiError(PESAN_PASSWORD)
         if self.cari_username(username): raise Konflik('Username sudah dipakai.')
-        if self.cari_email(email): return self._daftar_email_ada(email)       # balasan sama persis dengan email baru: tidak membocorkan akun
-        self.sesi.execute(delete(OtpDaftar).where(OtpDaftar.dibuat < now_ms() - 86_400_000))      # buang pendaftaran tertunda yang basi (>1 hari)
         p = self.sesi.get(OtpDaftar, email)
         if p and p.masih_dijeda():
             raise TerlaluBanyak(f'Kode sudah dikirim. Tunggu {p.detik_jeda_tersisa()} detik sebelum mencoba lagi.')
         kode = self._terbitkan(p, email, username, Sandi.hash(pw), 1)         # pendaftaran ulang dari awal: hitungan kirim dimulai lagi
+        self._flush_unik('Permintaan ganda, coba lagi.')
         self.audit.catat('auth.daftar_minta', None, 'email:' + email, {'username': username, 'email': email})    # tamu mendaftar (akun belum dibuat)
-        self.kontainer.email.kirim_kode(email, username, kode)       # gagal kirim -> ApiError -> transaksi di-rollback
+        self.kirim_kode(email, username, kode)       # gagal kirim -> ApiError -> transaksi di-rollback
         return self.info_otp(email)
 
     def verifikasi_daftar(self, b):
         self.batasi_laju('otp', self.cfg['LAJU_OTP'], 600)
         email, kode = _email(b.email), Validator.kode_otp(b.kode)
-        p = self.sesi.get(OtpDaftar, email)
+        p = self.sesi.get(OtpDaftar, email, with_for_update=True)
         if not p: raise TidakDitemukan('Pendaftaran tidak ditemukan. Silakan daftar ulang.')
-        if p.sudah_kedaluwarsa(): raise ApiError('Kode OTP sudah kedaluwarsa. Kirim ulang kode baru.')
-        if p.terlalu_banyak_salah(): raise TerlaluBanyak('Terlalu banyak kode salah. Kirim ulang kode baru.')
-        if not p.cocok(email, kode):
-            log.warning('OTP DAFTAR SALAH ip=%s', self.ip)
-            self.audit.catat('auth.otp_salah', None, 'email:' + email, {'tujuan': 'daftar', 'email': email})
-            p.salah += 1
-            self.k.simpan()                              # commit agar hitungan salah tetap tersimpan
-            sisa = p.sisa_percobaan()
-            raise ApiError(f'Kode OTP salah. Sisa percobaan: {sisa}.' if sisa > 0 else 'Kode OTP salah. Kirim ulang kode baru.')
+        self.periksa_kode(p, email, kode, 'DAFTAR', 'email:' + email, {'tujuan': 'daftar', 'email': email})
         if self.cari_username(p.username): raise Konflik('Username sudah dipakai. Silakan daftar ulang.')
         if self.cari_email(email): raise Konflik('Email sudah terdaftar.')
         baru = Pengguna(username=p.username, email=email, hash=p.hash, peran=Pengguna.CUSTOMER, aktif=True)
         self.sesi.add(baru)
-        try: self.sesi.flush()
-        except IntegrityError: raise Konflik('Username atau email sudah terdaftar.') from None
+        self._flush_unik('Username atau email sudah terdaftar.')
         self.sesi.delete(p)
         self.audit.catat('auth.daftar_selesai', baru, f'pengguna#{baru.id}', {'email': email})
 
@@ -139,7 +141,7 @@ class AuthService(AkunDasar):
         if p.kirim_n >= self.cfg['OTP_MAKS_KIRIM']: raise TerlaluBanyak('Batas pengiriman kode tercapai. Silakan daftar ulang beberapa saat lagi.')
         kode = self._terbitkan(p, email, p.username, p.hash, p.kirim_n + 1)
         self.audit.catat('auth.daftar_kirim_ulang', None, 'email:' + email, {'username': p.username, 'email': email})
-        self.kontainer.email.kirim_kode(email, p.username, kode)
+        self.kirim_kode(email, p.username, kode)
         return self.info_otp(email)
 
     # ---------------- Lupa password ----------------
@@ -160,11 +162,12 @@ class AuthService(AkunDasar):
             p = OtpReset(email=email)
             self.sesi.add(p)
         kode = p.terbitkan(email, KodeOtp.buat(), n + 1)
+        try: self._flush_unik('')
+        except Konflik:                                  # klik ganda: permintaan lain sudah mengirim kodenya; respons tetap sama
+            self.k.batal()
+            return umum
         self.k.simpan()
-        try: self.kontainer.email.kirim_reset(email, u.username, kode)
-        except ApiError as e:
-            if e.status == 503: raise                    # SMTP belum dikonfigurasi: pesan jelas untuk admin (tidak membocorkan keberadaan akun)
-            log.warning('Reset password: email gagal terkirim')
+        self.kontainer.email.kirim_reset(email, u.username, kode)
         return umum
 
     def reset_password(self, b):
@@ -173,13 +176,10 @@ class AuthService(AkunDasar):
         email, kode, pw = _email(b.email), Validator.kode_otp(b.kode), str(b.password or '')
         if not Validator.password_ok(pw): raise ApiError(PESAN_PASSWORD)
         gagal = 'Kode salah atau sudah kedaluwarsa. Minta kode baru.'
-        p = self.sesi.get(OtpReset, email)
+        p = self.sesi.get(OtpReset, email, with_for_update=True)
         if not p or p.sudah_kedaluwarsa() or p.terlalu_banyak_salah(): raise ApiError(gagal)
         if not p.cocok(email, kode):
-            log.warning('OTP RESET SALAH ip=%s', self.ip)
-            self.audit.catat('auth.otp_salah', None, 'email:' + email, {'tujuan': 'lupa_password', 'email': email})
-            p.salah += 1
-            self.k.simpan()
+            self.tolak_kode(p, 'RESET', 'email:' + email, {'tujuan': 'lupa_password', 'email': email})
             raise ApiError(gagal)
         u = self.pengguna_dari_email(email)
         if not u or not u.aktif: raise ApiError(gagal)
@@ -206,7 +206,7 @@ class ProfilService(AkunDasar):
         if username != u.username: jejak['username'] = [u.username, username]
         path_foto = foto_lama
         if foto:   # hanya unggahan baru (atau foto sendiri yang tak berubah); URL eksternal ditolak: pelacakan IP admin & kolom DB 255
-            path_foto = self.lain(PenyimpanGambar).selesaikan(foto, 'foto', saat_ini=foto_lama, boleh_url=False)
+            path_foto = self.lain(PenyimpanGambar).selesaikan(foto, 'foto', saat_ini=foto_lama)
         u.username, u.foto = username, path_foto
         if b.ada('alamat'):       # kunci ada: semua kosong = hapus alamat; selain itu divalidasi utuh
             isi = [str(getattr(b, k) or '').strip() for k in ('telepon', 'alamat', 'kota', 'kodePos')]
@@ -239,7 +239,6 @@ class ProfilService(AkunDasar):
         email = _email(b.email)
         if not Validator.email_ok(email): raise ApiError('Format email tidak valid.')
         if email == u.email.lower(): raise ApiError('Itu sudah email akunmu saat ini.')
-        if self.cari_email(email, u.id): raise Konflik('Email sudah terdaftar.')
         p = self.sesi.get(OtpEmail, u.id)
         if p and p.masih_dijeda(): raise TerlaluBanyak(f'Tunggu {p.detik_jeda_tersisa()} detik sebelum meminta kode lagi.')
         n = p.kirim_n_jendela() if p else 0                      # jendela 1 jam
@@ -249,25 +248,18 @@ class ProfilService(AkunDasar):
             self.sesi.add(p)
         p.email = email
         kode = p.terbitkan(email, KodeOtp.buat(), n + 1)
+        self._flush_unik('Permintaan ganda, coba lagi.')
         self.audit.catat('profil.email_minta', u, f'pengguna#{u.id}', {'email_lama': u.email, 'email_baru': email})
-        self.kontainer.email.kirim_kode(email, u.username, kode, perihal='penggantian email')
+        self.kirim_kode(email, u.username, kode, perihal='penggantian email')
         return self.info_otp(email)
 
     def email_verifikasi(self, u, b):
         """Ganti email langkah 2: kode benar -> email akun diganti, email lama diberi pemberitahuan."""
         self.batasi_laju('otp', self.cfg['LAJU_OTP'], 600)
         kode = Validator.kode_otp(b.kode)
-        p = self.sesi.get(OtpEmail, u.id)
+        p = self.sesi.get(OtpEmail, u.id, with_for_update=True)
         if not p: raise TidakDitemukan('Tidak ada permintaan ganti email. Mulai lagi dari awal.')
-        if p.sudah_kedaluwarsa(): raise ApiError('Kode OTP sudah kedaluwarsa. Minta kode baru.')
-        if p.terlalu_banyak_salah(): raise TerlaluBanyak('Terlalu banyak kode salah. Minta kode baru.')
-        if not p.cocok(p.email, kode):
-            log.warning('OTP EMAIL SALAH user_id=%s ip=%s', u.id, self.ip)
-            self.audit.catat('auth.otp_salah', u, f'pengguna#{u.id}', {'tujuan': 'ganti_email', 'email_baru': p.email})
-            p.salah += 1
-            self.k.simpan()
-            sisa = p.sisa_percobaan()
-            raise ApiError(f'Kode OTP salah. Sisa percobaan: {sisa}.' if sisa > 0 else 'Kode OTP salah. Minta kode baru.')
+        self.periksa_kode(p, p.email, kode, 'EMAIL', f'pengguna#{u.id}', {'tujuan': 'ganti_email', 'email_baru': p.email}, u)
         if self.cari_email(p.email, u.id): raise Konflik('Email sudah terdaftar.')
         email_lama, email_baru = u.email, p.email
         u.email = email_baru
