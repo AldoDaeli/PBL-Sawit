@@ -6,14 +6,9 @@ const MIDTRANS = {   // status transaksi Midtrans -> [teks, kelas]; hanya bahan 
   pending: ['Menunggu bayar', 'bg-amber-100 text-amber-800'], settlement: ['Terbayar', 'bg-brand-100 text-brand-800'], capture: ['Terbayar', 'bg-brand-100 text-brand-800'],
   expire: ['Kedaluwarsa', 'bg-rose-100 text-rose-800'], cancel: ['Dibatalkan', 'bg-rose-100 text-rose-800'], deny: ['Ditolak', 'bg-rose-100 text-rose-800'], failure: ['Gagal', 'bg-rose-100 text-rose-800'],
 };
-const TERBAYAR = ['settlement', 'capture'];
 const laku = o => ['diproses', 'dikirim', 'selesai'].includes(o.status);
 // Angka dashboard (pendapatan, terjual, grafik) hanya dari transaksi ASLI: disetujui admin DAN tercatat lunas di Midtrans (settlement/capture)
 const lunasMid = o => laku(o) && !!o.midtrans && TERBAYAR.includes(o.midtrans.status);
-const tabs = (map, cur, aksi) => Object.entries(map).map(([kode, nama]) => T.satu('t-tab', { kode, nama, aksi, aktif: kode === cur }));
-const stat = (warna, judul, nilai, ket, rp = false) => T.satu('t-stat', { warna, judul, nilai, ket, rp: rp ? '1' : '' });
-const kosong = teks => T.satu('t-kosong', { teks });
-const hitungAngka = root => $$('[data-hitung]', root).forEach(e => Animasi.hitung(e, +e.dataset.hitung, e.dataset.rp ? rp : undefined));
 const pesananDari = id => Api.adminPesanan().then(l => l.find(x => x.id === id));
 
 /* ---- Voucher: status dari server -> [teks, kelas lencana]. Waktu dikirim sebagai ms epoch; input datetime-local memakai waktu lokal. ---- */
@@ -97,8 +92,7 @@ const R = {
     hitungAngka(st); this.tren(os);
     const jual = {}; os.filter(lunasMid).forEach(o => o.items.forEach(i => jual[i.nama] = (jual[i.nama] || 0) + i.qty)); const top = Object.entries(jual).sort((x, y) => y[1] - x[1]).slice(0, 6);
     Grafik.bar($('#r-bar'), top.map(([n]) => n.length > 11 ? n.slice(0, 10) + '…' : n), [{ nama: 'Terjual', warna: '#38995e', data: top.map(x => x[1]) }], v => v + ' terjual');
-    const g = { selesai: 0, proses: 0, batal: 0 }; os.forEach(o => g[STATUS[o.status][1]]++);
-    Grafik.donut($('#r-donut'), [{ label: 'Selesai', nilai: g.selesai, warna: '#38995e' }, { label: 'Dalam proses', nilai: g.proses, warna: '#f7c948' }, { label: 'Dibatalkan', nilai: g.batal, warna: '#fb7185' }], ' pesanan');
+    donatStatus($('#r-donut'), os);
   },
   async tren(os) {
     os = os || await Api.adminPesanan();
@@ -148,14 +142,14 @@ const R = {
 };
 
 async function formProduk(id) {
-  const p = id ? await Api.produkById(id) : { nama: '', kategori: KATEGORI[0], harga: '', stok: '', gambar: '', deskripsi: '', spesifikasi: {}, bestSeller: false }; fotoProduk = p.gambar || '';
-  const m = Modal.dari('t-produk-form', { ...p, judul: (id ? 'Ubah' : 'Tambah') + ' produk', urlGambar: p.gambar && p.gambar.startsWith('http') ? p.gambar : '', spekTeks: Object.entries(p.spesifikasi || {}).map(([k, v]) => k + ': ' + v).join('\n') });
-  $('#fp-kat', m).replaceChildren(...KATEGORI.map(k => new Option(k, k, false, k === p.kategori))); $('#fp-best', m).checked = !!p.bestSeller;
+  const p = id ? await Api.produkById(id) : { nama: '', harga: '', stok: '', gambar: '', deskripsi: '', spesifikasi: {}, bestSeller: false }; fotoProduk = p.gambar || '';
+  const m = Modal.dari('t-produk-form', { ...p, judul: (id ? 'Ubah' : 'Tambah') + ' produk', spekTeks: Object.entries(p.spesifikasi || {}).map(([k, v]) => k + ': ' + v).join('\n') });
+  if (id) $('#fp-kat', m).value = p.kategori; $('#fp-best', m).checked = !!p.bestSeller;
   if (K.url(p.gambar)) $('#fp-prev', m).classList.remove('hidden');
-  $('#fp-file', m).onchange = async e => { const f = e.target.files[0], er = await K.cekGambar(f); $('#fp-err', m).textContent = er || ''; if (er) return e.target.value = '';
-    try { fotoProduk = await K.kecilkan(f, 700); $('#fp-prev', m).src = fotoProduk; $('#fp-prev', m).classList.remove('hidden'); $('#fp-url', m).value = ''; } catch (x) { $('#fp-err', m).textContent = x.message; } };
-  $('#fp', m).onsubmit = async e => { e.preventDefault(); const u = $('#fp-url', m).value.trim();
-    try { await Api.produkSimpan({ id, nama: $('#fp-nama', m).value, kategori: $('#fp-kat', m).value, harga: $('#fp-harga', m).value, stok: $('#fp-stok', m).value, gambar: u || fotoProduk, deskripsi: $('#fp-desk', m).value, spek: $('#fp-spek', m).value, bestSeller: $('#fp-best', m).checked }); m.tutup(); Toast.ok('Produk disimpan.'); R.produk(); }
+  $('#fp-file', m).onchange = async e => { $('#fp-err', m).textContent = '';
+    try { fotoProduk = await K.bacaFoto(e.target, 700); $('#fp-prev', m).src = fotoProduk; $('#fp-prev', m).classList.remove('hidden'); } catch (x) { $('#fp-err', m).textContent = x.message; } };
+  $('#fp', m).onsubmit = async e => { e.preventDefault();
+    try { await Api.produkSimpan({ id, nama: $('#fp-nama', m).value, kategori: $('#fp-kat', m).value, harga: $('#fp-harga', m).value, stok: id && $('#fp-stok', m).value === String(p.stok) ? undefined : $('#fp-stok', m).value, gambar: fotoProduk, deskripsi: $('#fp-desk', m).value, spek: $('#fp-spek', m).value, bestSeller: $('#fp-best', m).checked }); m.tutup(); Toast.ok('Produk disimpan.'); R.produk(); }
     catch (x) { $('#fp-err', m).textContent = x.message; } };
 }
 async function balas(id) {
@@ -185,16 +179,16 @@ document.addEventListener('click', async e => {
     case 'editVoucher': await formVoucher(id); break;
     case 'toggleVoucher': { const r = await Api.voucherToggle(id); Toast.ok(r.aktif ? 'Voucher diaktifkan.' : 'Voucher dinonaktifkan.'); R.voucher(); break; }
     case 'hapusVoucher': if (await Modal.konfirmasi('Hapus voucher ini? Pesanan yang sudah memakainya tetap menyimpan kode dan potongannya.', 'Hapus')) { await Api.voucherHapus(id); Toast.ok('Voucher dihapus.'); R.voucher(); } break;
-    case 'edit': formProduk(id); break;
+    case 'edit': await formProduk(id); break;
     case 'hapusProduk': if (await Modal.konfirmasi('Hapus produk ini secara permanen?', 'Hapus')) { await Api.produkHapus(id); Toast.ok('Produk dihapus.'); R.produk(); } break;
     case 'bukti': { const o = await pesananDari(id); if (o) Modal.dari('t-gambar', { src: o.bukti, alt: 'Bukti pembayaran' }, 'max-w-md'); break; }
     case 'fotoTerima': { const o = await pesananDari(id); if (o) Modal.dari('t-gambar', { src: o.fotoTerima, alt: 'Foto barang diterima pembeli' }, 'max-w-md'); break; }
     case 'cekMidtrans': await Api.adminCekMidtrans(id); Toast.ok('Status Midtrans diperbarui.'); R.pembayaran(); break;
-    case 'setuju': setuju(id); break; case 'tolak': tolak(id); break; case 'kirim': kirim(id); break;
+    case 'setuju': await setuju(id); break; case 'tolak': tolak(id); break; case 'kirim': kirim(id); break;
     case 'sampai': if (await Modal.konfirmasi(`Tandai pesanan #${id} sudah sampai? Pembeli punya ${CFG.AUTO_TERIMA_JAM} jam untuk konfirmasi, lalu pesanan selesai otomatis.`, 'Tandai sampai')) { await Api.tandaiSampai(id); Toast.ok('Pesanan ditandai sudah sampai.'); R.pembayaran(); } break;
     case 'lacak': lacakAwal = String(id); if (location.hash === '#lacak') R.lacak(); else location.hash = '#lacak'; break;
     case 'toggleUser': await Api.penggunaToggle(id); R.pengguna(); break;
-    case 'balas': balas(id); break; } }
+    case 'balas': await balas(id); break; } }
   catch (er) { Toast.err(er.message); }
 });
 $('#pr-baru').onclick = () => formProduk(); $('#vc-baru').onclick = () => formVoucher().catch(er => Toast.err(er.message)); $('#pr-cari').oninput = e => { cari = e.target.value.slice(0, 60); R.produk(); };
