@@ -1,6 +1,6 @@
 """Blueprint keranjang belanja (khusus customer). Prefix: /api/keranjang."""
 from ..blueprint_api import BlueprintApi, ok
-from ..schemas import KeranjangIn, QtyIn, badan
+from ..schemas import badan
 from ..services.katalog import KeranjangService
 from ..services.keamanan import wajib
 
@@ -17,14 +17,14 @@ def keranjang(u):
 @keranjang_bp.post('', status_code=201, tags=['Belanja'])
 @pelanggan
 def ker_add(u):
-    KeranjangService().tambah(u, badan(KeranjangIn))
+    KeranjangService().tambah(u, badan())
     return ok()
 
 
 @keranjang_bp.put('/<int:pid>', tags=['Belanja'])
 @pelanggan
 def ker_set(u, pid):
-    KeranjangService().ubah(u, pid, badan(QtyIn))
+    KeranjangService().ubah(u, pid, badan())
     return ok()
 
 
