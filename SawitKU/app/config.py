@@ -3,7 +3,6 @@
 `Konfigurasi` adalah satu objek yang bisa dibaca sebagai atribut (`cfg.OTP_MENIT`) maupun kamus (`cfg['OTP_MENIT']`).
 `cfg` dipakai seluruh aplikasi; `muat()` mengisinya ulang (dipakai `create_app` dan tes)."""
 import os, re
-from collections.abc import MutableMapping
 
 from dotenv import load_dotenv
 
@@ -17,12 +16,12 @@ RENTANG_HARGA = (('0-50000', 'Di bawah Rp50 rb'), ('50000-100000', 'Rp50 rb – 
                  ('200000-99999999', 'Di atas Rp200 rb'))
 
 
-class Konfigurasi(MutableMapping):
+class Konfigurasi(dict):
     """Pengaturan aplikasi yang dibaca dari environment. Berperilaku seperti kamus yang bisa diubah (dipakai tes) dan seperti objek
     beratribut (dipakai kode aplikasi)."""
 
     def __init__(self):
-        self._nilai = {}
+        super().__init__()
         self.muat()
 
     # ---- pembacaan environment ----
@@ -55,8 +54,7 @@ class Konfigurasi(MutableMapping):
             'DEBUG': b('DEBUG'),
             # Dokumentasi API (/api/docs, /api/openapi.json) membuka peta seluruh endpoint: hanya aktif bila API_DOCS=1 atau DEBUG=1.
             'API_DOCS': b('API_DOCS') or b('DEBUG'),
-            # Host https yang boleh dipakai sebagai URL gambar produk (dipakai juga di CSP img-src). Kosong = hanya gambar unggahan.
-            # Bawaan memuat host gambar demo di seed; kosongkan di produksi dan unggah gambar langsung.
+            # Host foto produk LAMA yang masih berupa link (foto baru wajib diunggah): dipakai CSP img-src. Kosongkan bila semua sudah diunggah.
             'GAMBAR_HOST_BOLEH': [h.strip().lower() for h in os.getenv('GAMBAR_HOST_BOLEH', 'loremflickr.com').split(',')
                                   if re.fullmatch(r'[a-z0-9.-]{3,100}', h.strip().lower())],
             'MEDIA_TTL_DETIK': i('MEDIA_TTL_DETIK', 3600),   # masa berlaku URL bertanda tangan untuk media privat (bukti bayar, foto terima)
@@ -93,34 +91,21 @@ class Konfigurasi(MutableMapping):
 
     def muat(self, overrides=None):
         """Isi ulang dari .env lalu timpa dengan `overrides`. Objek yang sama dipertahankan (diubah di tempat)."""
-        self._nilai.clear()
-        self._nilai.update(self._dari_env())
-        if overrides: self._nilai.update(overrides)
+        self.clear()
+        self.update(self._dari_env(), **(overrides or {}))
         return self
 
     @property
     def url_database(self):
         """URL SQLAlchemy: DB_URL bila diisi, selain itu dirakit dari DB_HOST/PORT/USER/PASSWORD/NAME (MariaDB lewat PyMySQL)."""
-        if self._nilai['DB_URL']: return self._nilai['DB_URL']
+        if self['DB_URL']: return self['DB_URL']
         from sqlalchemy.engine import URL
         return URL.create('mysql+pymysql', username=self['DB_USER'], password=self['DB_PASSWORD'], host=self['DB_HOST'],
                           port=self['DB_PORT'], database=self['DB_NAME'], query={'charset': 'utf8mb4'}).render_as_string(hide_password=False)
 
-    # ---- protokol kamus ----
-    def __getitem__(self, kunci): return self._nilai[kunci]
-    def __setitem__(self, kunci, nilai): self._nilai[kunci] = nilai
-    def __delitem__(self, kunci): del self._nilai[kunci]
-    def __iter__(self): return iter(self._nilai)
-    def __len__(self): return len(self._nilai)
-
     def __getattr__(self, nama):
-        if nama.startswith('_'): raise AttributeError(nama)
-        try: return self._nilai[nama]
+        try: return self[nama]
         except KeyError: raise AttributeError(nama) from None
 
 
 cfg = Konfigurasi()
-
-
-def muat(overrides=None):
-    return cfg.muat(overrides)
