@@ -1,0 +1,22 @@
+{# Email SawitKu. Gmail/Outlook membuang <style> dan font khusus, jadi semua gaya ditulis inline dan tata letak memakai tabel. #}
+<!doctype html>
+<html lang="id">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light"><title>{{ judul }}</title></head>
+<body style="margin:0;padding:0;background:#f0f9f2">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#f0f9f2"><tr><td align="center" style="padding:32px 16px">
+  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:480px;background:#ffffff;border-radius:16px;font-family:Arial,Helvetica,sans-serif;color:#334155">
+    <tr><td align="center" style="background:#22623d;border-radius:16px 16px 0 0;padding:26px 24px">
+      <div style="font-family:Georgia,'Times New Roman',serif;font-size:30px;line-height:36px;color:#ffffff">Sawit<span style="color:#f7c948">Ku</span></div>
+    </td></tr>
+    <tr><td style="padding:32px 32px 28px;font-size:15px;line-height:24px">
+      <h1 style="margin:0 0 20px;font-size:21px;line-height:28px;color:#1e4e33">{{ judul }}</h1>
+      <p style="margin:0 0 12px">{{ salam }}</p>
+      {% for p in paragraf %}<p style="margin:0 0 12px">{{ p }}</p>
+      {% if loop.first and kode %}<div style="margin:20px 0 24px;padding:18px 8px;background:#f0f9f2;border:1px solid #bbe3c6;border-radius:12px;text-align:center;font-size:34px;line-height:40px;font-weight:bold;letter-spacing:8px;color:#1e4e33">{{ kode }}</div>
+      {% endif %}{% endfor %}
+    </td></tr>
+    <tr><td align="center" style="padding:16px 32px 24px;border-top:1px solid #e2e8f0;font-size:12px;line-height:18px;color:#64748b">SawitKu, toko tanaman hias<br>Email otomatis, tidak perlu dibalas.</td></tr>
+  </table>
+</td></tr></table>
+</body>
+</html>
