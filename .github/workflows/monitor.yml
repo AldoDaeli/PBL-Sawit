@@ -1,0 +1,99 @@
+name: Monitor website
+
+on:
+  schedule:
+    - cron: "2-59/5 * * * *"   # tiap 5 menit, menghindari menit 00 yang antreannya padat (GitHub kadang tetap terlambat)
+  workflow_dispatch:
+    inputs:
+      tes:
+        description: "Kirim alert contoh ke Discord"
+        type: boolean
+        default: true
+
+concurrency:
+  group: monitor
+
+permissions: {}
+
+jobs:
+  cek:
+    name: Cek website
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      SITUS: https://sawitku.pbl-304.my.id
+      DISCORD: ${{ secrets.DISCORD_WEBHOOK_MONITOR }}
+      # Opsional: ID role yang di-ping saat ada masalah
+      PING: ${{ secrets.DISCORD_ROLE_ID && format('<@&{0}>', secrets.DISCORD_ROLE_ID) || '' }}
+      TES: ${{ inputs.tes || false }}
+    steps:
+      # status.txt = "<status> <sejak kapan>" dari pengecekan sebelumnya, agar alert hanya dikirim saat status BERUBAH
+      - name: Ambil status terakhir
+        uses: actions/cache/restore@v4
+        with:
+          path: status.txt
+          key: monitor-${{ github.run_id }}
+          restore-keys: monitor-
+
+      - name: Cek dan kirim alert
+        id: cek
+        run: |
+          [ -n "$DISCORD" ] || { echo "::error::Secret DISCORD_WEBHOOK_MONITOR belum diisi"; exit 1; }
+
+          # Dicoba 3 kali supaya gangguan sesaat tidak dianggap mati
+          hasil=
+          cek() {
+            for i in 1 2 3; do
+              read -r kode detik < <(curl -sL -o /dev/null --max-time 15 -w '%{http_code} %{time_total}\n' "$2")
+              if [ "$kode" = 200 ]; then hasil+="✅ $1 · ${detik:0:4} dtk"$'\n'; return 0; fi
+              [ "$i" = 3 ] || sleep 10
+            done
+            [ "$kode" = 000 ] && kode="tidak bisa dihubungi" || kode="error $kode"
+            hasil+="❌ $1 · $kode"$'\n'; return 1
+          }
+          status=hidup
+          cek "Halaman utama" "$SITUS/" || status=mati
+          cek "Database (daftar produk)" "$SITUS/api/produk" || [ $status = mati ] || status=database
+
+          sekarang=$(date +%s) lama='' sejak=$(date +%s)
+          [ ! -f status.txt ] || read -r lama sejak < status.txt
+          echo "Sebelumnya: ${lama:-belum ada}, sekarang: $status"; echo "$hasil"
+
+          if [ "$TES" != true ]; then
+            [ "$status" != "$lama" ] || exit 0
+            [ "$lama" != hidup ] && [ -n "$lama" ] && [ "$status" != hidup ] || awal=$sekarang
+            echo "$status ${awal:-$sejak}" > status.txt
+            echo "berubah=true" >> "$GITHUB_OUTPUT"
+            [ "$lama$status" != hidup ] || exit 0          # pengecekan pertama dan semuanya normal: tidak perlu dikabari
+          fi
+
+          case $status in
+            hidup)    judul="🟢 Website pulih" warna=5763719 isi="SawitKU sudah bisa dibuka lagi." PING= ;;
+            database) judul="🟠 Website terganggu" warna=16753920 isi="Halaman terbuka, tetapi data produk tidak bisa diambil."
+                      saran=$'1. VM database (vm-db) dan MariaDB menyala?\n2. Lihat log container webapp di Portainer' ;;
+            mati)     judul="🔴 Website MATI" warna=15548997 isi="SawitKU tidak bisa dibuka pengunjung."
+                      saran=$'1. web-server-1 dan web-server-2 menyala?\n2. Container webapp berjalan di Portainer?\n3. OPNsense dan jalur internet normal?' ;;
+          esac
+          if [ "$TES" = true ]; then judul="🔔 Tes alert monitoring" isi="Webhook berfungsi. Status saat ini: **$status**." PING=; fi
+          durasi=
+          if [ "$TES" != true ] && [ "$status" = hidup ]; then
+            m=$(( (sekarang - sejak) / 60 )); durasi="$((m / 60)) jam $((m % 60)) menit"; durasi=${durasi#0 jam }
+          fi
+
+          jq -n --arg judul "$judul" --argjson warna "$warna" --arg isi "$isi" --arg hasil "$hasil" --arg saran "${saran:-}" \
+                --arg durasi "$durasi" --arg situs "$SITUS" --arg ping "$PING" --arg log "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" '
+            {content: $ping, allowed_mentions: {parse: ["roles"]}, embeds: [{
+              title: $judul, url: $situs, color: $warna, description: $isi,
+              fields: ([{name: "Hasil", value: $hasil}, {name: "Yang perlu dicek", value: $saran},
+                        {name: "Lama gangguan", value: $durasi, inline: true}, {name: "Log", value: "[Buka](\($log))", inline: true}]
+                       | map(select(.value != ""))),
+              footer: {text: "SawitKU · Monitor"}, timestamp: (now | todateiso8601)}]}' \
+            | curl -fsS --retry 3 -H 'Content-Type: application/json' -d @- "$DISCORD"
+
+      # Disimpan hanya setelah alert terkirim: kalau Discord gagal, pengecekan berikutnya mencoba lagi
+      - name: Simpan status baru
+        if: steps.cek.outputs.berubah == 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: status.txt
+          key: monitor-${{ github.run_id }}
