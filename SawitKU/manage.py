@@ -1,9 +1,10 @@
 """Perintah pengelolaan. Jalankan:  python manage.py --help
-   init-db | seed | buat-admin | impor-media | sapu"""
-import os, time
+   init-db | migrasi | seed | buat-admin | impor-media | sapu"""
+import gzip, os, shutil, subprocess, time
 
 import click
-from sqlalchemy import text
+from sqlalchemy import func, inspect, select, text
+from sqlalchemy.engine import make_url
 
 from app import create_app
 from app.config import cfg
@@ -36,6 +37,53 @@ def init_db():
         basis.buat_tabel()
         for kolom in basis.lengkapi_kolom(): click.echo(f'Kolom ditambahkan: {kolom}')
         click.echo('Tabel siap.')
+    _jalankan(kerja)
+
+
+def _cadangkan(url, simpan=5):
+    """Dump database ke cadangan/<waktu>.sql.gz; hanya `simpan` berkas terbaru yang dipertahankan."""
+    u = make_url(url)
+    os.makedirs('cadangan', mode=0o700, exist_ok=True)
+    tujuan = time.strftime('cadangan/%Y%m%d-%H%M%S.sql.gz')
+    # --skip-ssl: klien MariaDB 11 menolak server tanpa TLS (aplikasi juga terhubung tanpa TLS)
+    perintah = ['mariadb-dump', '--skip-ssl', '--single-transaction', '--no-tablespaces', f'--host={u.host}', f'--port={u.port or 3306}', f'--user={u.username}', u.database]
+    # nosemgrep: dangerous-subprocess-use-audit (daftar argumen tanpa shell, isinya dari .env)
+    with subprocess.Popen(perintah, stdout=subprocess.PIPE, env={**os.environ, 'MYSQL_PWD': u.password or ''}) as p, gzip.open(tujuan, 'wb') as f:
+        shutil.copyfileobj(p.stdout, f)
+    if p.returncode:
+        os.remove(tujuan)
+        raise click.ClickException('Cadangan database gagal, migrasi dibatalkan.')
+    for lama in sorted(n for n in os.listdir('cadangan') if n.endswith('.sql.gz'))[:-simpan]: os.remove(os.path.join('cadangan', lama))
+    click.echo(f'Cadangan database: {tujuan}')
+
+
+@cli.command('migrasi')
+def migrasi():
+    """Terapkan migrasi Alembic yang belum jalan, setelah mencadangkan database. Dipanggil otomatis tiap container webapp mulai."""
+    from alembic import command
+    from alembic.config import Config
+    from alembic.runtime.migration import MigrationContext
+    from alembic.script import ScriptDirectory
+
+    def kerja(_k):
+        konfigurasi, mesin = Config('alembic.ini'), kontainer().basis.engine
+        skrip = ScriptDirectory.from_config(konfigurasi)
+        with mesin.connect() as s:
+            mariadb = mesin.dialect.name != 'sqlite'
+            if mariadb: s.scalar(select(func.get_lock('sawitku_migrasi', 120)))      # dua web server yang mulai bersamaan bergantian
+            versi = MigrationContext.configure(s).get_current_revision()
+            ada_tabel = inspect(s).get_table_names()
+            s.rollback()                                                             # lepas kunci metadata; get_lock tetap dipegang koneksi ini
+            if versi == skrip.get_current_head(): return click.echo(f'Database sudah versi terbaru ({versi}).')
+            if versi and versi not in {r.revision for r in skrip.walk_revisions()}:
+                return click.echo(f'Database ({versi}) lebih baru dari kode ini: hasil rollback, migrasi dilewati.')
+            if mariadb and ada_tabel: _cadangkan(cfg.url_database)
+            jalur = f'{versi or "kosong"} -> {skrip.get_current_head()}'                 # kedua baris di bawah dibaca CD untuk alert Discord
+            try: command.upgrade(konfigurasi, 'head')
+            except Exception:
+                click.echo(f'Migrasi GAGAL: {jalur}')
+                raise
+            click.echo(f'Migrasi selesai: {jalur}')
     _jalankan(kerja)
 
 
