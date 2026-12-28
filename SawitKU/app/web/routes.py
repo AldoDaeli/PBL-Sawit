@@ -19,9 +19,8 @@ FOLDER_MEDIA = ('produk', 'bukti', 'foto', 'terima')
 
 
 def _img_host():
-    """Sumber gambar eksternal yang diizinkan CSP: host gambar produk + Midtrans (QRIS). Selain itu hanya 'self', data:, blob:."""
-    hosts = [*cfg['GAMBAR_HOST_BOLEH'], 'api.midtrans.com', 'api.sandbox.midtrans.com']
-    return ' '.join('https://' + h for h in dict.fromkeys(hosts))
+    """Sumber gambar luar yang diizinkan CSP: host foto produk lama + Midtrans (QRIS)."""
+    return ' '.join('https://' + h for h in (*cfg['GAMBAR_HOST_BOLEH'], 'api.midtrans.com', 'api.sandbox.midtrans.com'))
 
 
 def halaman(nama):
@@ -39,14 +38,14 @@ def _pasang_jinja(state):
 @web_bp.get('/media/<folder>/<nama>')
 def media(folder, nama):
     if folder not in FOLDER_MEDIA or not re.fullmatch(r'[0-9a-f]{32}\.jpg', nama): abort(404)
-    if folder in UrlMedia.PRIVAT and not UrlMedia.tanda_sah(f'/media/{folder}/{nama}', request.args.get('e'), request.args.get('s')): abort(404)
+    privat = folder in UrlMedia.PRIVAT                        # <img> tidak bisa mengirim Bearer, jadi izinnya ada di URL
+    if privat and not UrlMedia.izin_sah(request.path, request.args.get('t', '')): abort(404)
     data = PenyimpanGambar(konteks()).baca(folder, nama)      # gambar ada di tabel media; sesi ditutup di teardown_request
     if data is None: abort(404)
     # Nama berkas = 128-bit acak dan tiap unggahan baru berganti nama -> isinya tidak pernah berubah: aman di-cache 1 tahun.
-    # Bukti bayar & foto terima bersifat privat: jangan di-cache bersama.
-    cache = 'private, no-store' if folder in UrlMedia.PRIVAT else 'public, max-age=31536000, immutable'
+    cache = 'private, no-store' if privat else 'public, max-age=31536000, immutable'
     r = Response(data, mimetype='image/jpeg', headers={'Cache-Control': cache, 'Content-Security-Policy': "default-src 'none'"})
-    if folder not in UrlMedia.PRIVAT: r.set_etag(nama[:-4])
+    r.set_etag(nama[:-4])
     return r.make_conditional(request, accept_ranges=False)
 
 
