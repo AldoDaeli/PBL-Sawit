@@ -61,11 +61,15 @@ def impor_media():
 def sapu(ulang):
     """Batalkan pesanan kedaluwarsa, selesaikan otomatis pesanan tiba, dan buang sesi/log lama. Menggantikan sapu di GET publik."""
     from app.services.pesanan import PesananService
-    while True:
-        _jalankan(lambda k: PesananService(k).sapu(paksa=True))
-        click.echo('Sapu selesai.')
-        if ulang <= 0: break
-        time.sleep(ulang)
+
+    def kerja(k):
+        while True:
+            PesananService(k).sapu(paksa=True)
+            k.tutup()                                  # koneksi kembali ke pool selama menunggu
+            click.echo('Sapu selesai.')
+            if ulang <= 0: break
+            time.sleep(ulang)
+    _jalankan(kerja)
 
 
 @cli.command('seed')
