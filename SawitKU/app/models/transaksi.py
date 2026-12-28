@@ -7,7 +7,7 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 from ..config import cfg
 from ..util import UrlMedia, baca_json, now_ms
 from .akun import Pengguna
-from .dasar import ModelDasar, tabel
+from .dasar import Base, tabel
 from .katalog import Produk
 from .promo import Voucher
 
@@ -21,7 +21,7 @@ class StatusPesanan:
     MIDTRANS_LUNAS = ('settlement', 'capture')          # status transaksi Midtrans yang berarti dana sudah masuk
 
 
-class Pesanan(ModelDasar):
+class Pesanan(Base):
     __tablename__ = 'pesanan'
     __table_args__ = tabel(
         CheckConstraint('status IN (' + ','.join(f"'{s}'" for s in StatusPesanan.SEMUA) + ')', name='ck_pesanan_status'),
@@ -76,7 +76,6 @@ class Pesanan(ModelDasar):
     def menunggu_verifikasi(self): return self.status == StatusPesanan.MENUNGGU_VERIFIKASI
     def diproses(self): return self.status == StatusPesanan.DIPROSES
     def dikirim(self): return self.status == StatusPesanan.DIKIRIM
-    def milik(self, user_id): return self.user_id == user_id
 
     @property
     def data_midtrans(self): return baca_json(self.midtrans_data, {})
@@ -143,7 +142,7 @@ class Pesanan(ModelDasar):
                 'pengiriman': self.tujuan, 'items': [i.ke_dict() for i in self.items]}
 
 
-class PesananItem(ModelDasar):
+class PesananItem(Base):
     """Salinan baris belanja saat checkout (nama, gambar, harga), sehingga riwayat tetap utuh walau produk diubah atau dihapus."""
     __tablename__ = 'pesanan_item'
     __table_args__ = tabel(CheckConstraint('qty > 0', name='ck_item_qty'), Index('idx_item_pesanan', 'pesanan_id'))
