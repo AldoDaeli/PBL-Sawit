@@ -29,7 +29,7 @@ class MetodeBayar(ABC):
 
     def ringkas(self, balasan):
         """Ambil hanya yang perlu ditampilkan di halaman bayar dari balasan charge."""
-        out = {'metode': self.kode, 'label': self.label, 'jenis': self.jenis, 'transaksiId': str(balasan.get('transaction_id') or '')}
+        out = {'metode': self.kode, 'label': self.label, 'jenis': self.jenis}
         self._tambah_tampilan(out, balasan)
         return out
 
@@ -51,11 +51,7 @@ class Qris(MetodeBayar):
 class VirtualAccount(MetodeBayar):
     jenis = 'va'
 
-    def __init__(self, bank, label):
-        super().__init__(bank, label)
-        self.bank = bank
-
-    def payload(self): return {'payment_type': 'bank_transfer', 'bank_transfer': {'bank': self.bank}}
+    def payload(self): return {'payment_type': 'bank_transfer', 'bank_transfer': {'bank': self.kode}}
 
     def _tambah_tampilan(self, ringkasan, balasan):
         va = (balasan.get('va_numbers') or [{}])[0]
