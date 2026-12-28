@@ -64,8 +64,6 @@ function isiStatis() {
   $('#kontak-wa').href = linkWa('Halo SawitKu, saya ingin bertanya.'); $('#kontak-wa-teks').textContent = KONTAK.waTampil;
   $('#info-kontak').replaceChildren(...[{ ikon: 'phone', teks: KONTAK.waTampil, href: linkWa('Halo SawitKu, saya ingin bertanya.'), aksi: 'Chat WhatsApp' }, { ikon: 'mail', teks: KONTAK.email, href: linkEmail('Pertanyaan untuk SawitKu'), aksi: 'Kirim email' }, { ikon: 'clock', teks: KONTAK.jam }].map(x => T.satu('t-info-kontak', x)));
   $$('#info-kontak a').forEach(a => { if (a.href.startsWith('http')) { a.target = '_blank'; a.rel = 'noopener noreferrer'; } });
-  $('#f-kat').replaceChildren(new Option('Semua kategori', ''), ...KATEGORI.map(k => new Option(k, k)));
-  $('#menu-kat').replaceChildren(...KATEGORI.map(nama => T.satu('t-menu-kat', { nama })));
 }
 async function init() {
   isiStatis(); renderKartu($('#grid-terlaris'), PRODUK.filter(p => p.bestSeller).slice(0, 4));
