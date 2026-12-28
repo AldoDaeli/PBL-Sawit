@@ -3,23 +3,17 @@
 let user, filterPesanan = 'semua', rentang = 'semua', fotoBaru = null, METODE = null;
 let kodeVoucher = '', voucher = null;   // kode yang dipilih pembeli & hasil pratinjau server ({kode, ringkasan, subtotal, diskon, total})
 const kelompok = { semua: 'Semua', proses: 'Dalam proses', selesai: 'Selesai', batal: 'Dibatalkan' };
-const IKON_METODE = { qris: 'qr', bca: 'bank', bni: 'bank', bri: 'bank', permata: 'bank', mandiri: 'bank' };
 const BAYAR = ['diproses', 'dikirim', 'selesai'];
-const LUNAS = o => BAYAR.includes(o.status) && !!o.midtrans && ['settlement', 'capture'].includes(o.midtrans.status);   // angka belanja hanya dari pembayaran asli
+const LUNAS = o => BAYAR.includes(o.status) && !!o.midtrans && TERBAYAR.includes(o.midtrans.status);   // angka belanja hanya dari pembayaran asli
 const metode = async () => METODE || (METODE = await Api.metodeBayar());
-const labelMetode = async kode => ((await metode()).find(m => m.kode === kode) || {}).label || 'Midtrans';
 
-const tabs = (map, cur, aksi) => Object.entries(map).map(([kode, nama]) => T.satu('t-tab', { kode, nama, aksi, aktif: kode === cur }));
-const kosong = (teks, tombol, href) => T.satu('t-kosong', { teks, tombol, href });
-const stat = (warna, judul, nilai, ket, rp = false) => T.satu('t-stat', { warna, judul, nilai, ket, rp: rp ? '1' : '' });
-function hitungAngka(root) { $$('[data-hitung]', root).forEach(e => Animasi.hitung(e, +e.dataset.hitung, e.dataset.rp ? rp : undefined)); }
-async function badgeNav() { const c = await Api.jumlahKeranjang(), a = $('.nav-item[data-sec="keranjang"]'); let p = $('.pin', a); if (!c) return p && p.remove(); if (!p) { p = document.createElement('span'); p.className = 'pin'; a.append(p); } p.textContent = c; }
+const badgeNav = async () => Dash.pin('keranjang', await Api.jumlahKeranjang());
 
 // Data turunan satu pesanan untuk template t-pesanan
 function dataPesanan(o, sudah, daftarMetode) {
   const m = daftarMetode.find(x => x.kode === o.metode);
   return { ...o, namaStatus: namaStatus(o), kelasStatus: STATUS[o.status][2], labelMetode: m ? m.label : 'Midtrans',
-    items: o.items.map(x => ({ ...x, bisaUlas: o.status === 'selesai' && x.produkId != null && !sudah.has(x.produkId) })),
+    items: o.items.map(x => ({ ...x, bisaUlas: o.status === 'selesai' && x.produkId != null && !sudah.includes(x.produkId) })),
     infoBatal: o.status === 'dibatalkan' && !!o.alasan, infoTolak: o.status === 'menunggu_bayar' && !!o.ditolak,
     menungguBayar: o.status === 'menunggu_bayar', labelBayar: o.ditolak ? 'Unggah ulang bukti' : 'Bayar sekarang', menungguVerifikasi: o.status === 'menunggu_verifikasi',
     infoTiba: o.status === 'dikirim' && !!o.batasTerima, bisaTerima: o.status === 'dikirim', bisaLacak: BAYAR.includes(o.status),
@@ -37,8 +31,7 @@ const R = {
     const [os, jmlKer] = await Promise.all([Api.pesananSaya(), Api.jumlahKeranjang()]), belanja = os.filter(LUNAS).reduce((a, o) => a + o.total, 0), akt = os.filter(o => STATUS[o.status][1] === 'proses').length;
     const st = $('#r-stat'); st.replaceChildren(stat('g1', 'Total belanja', belanja, `${os.filter(o => o.status === 'selesai').length} pesanan selesai`, true), stat('g2', 'Pesanan berjalan', akt, 'Menunggu bayar atau dikirim'), stat('g3', 'Item di keranjang', jmlKer, 'Siap untuk checkout')); hitungAngka(st);
     const s = Grafik.seri(os.filter(LUNAS).map(o => ({ t: o.dibuat, v: o.total })), 'minggu', i => i.v); Grafik.bar($('#r-grafik'), s.labels, [{ nama: 'Belanja', warna: '#38995e', data: s.data }], rp);
-    const g = { selesai: 0, proses: 0, batal: 0 }; os.forEach(o => g[STATUS[o.status][1]]++);
-    Grafik.donut($('#r-donut'), [{ label: 'Selesai', nilai: g.selesai, warna: '#38995e' }, { label: 'Dalam proses', nilai: g.proses, warna: '#f7c948' }, { label: 'Dibatalkan', nilai: g.batal, warna: '#fb7185' }], ' pesanan');
+    donatStatus($('#r-donut'), os);
     const t = $('#r-terbaru'); if (os.length) T.daftar(t, 't-terbaru', os.slice(0, 4).map(o => ({ ...o, gambar: o.items[0].gambar, judul: o.items[0].nama + (o.items.length > 1 ? ` +${o.items.length - 1} lainnya` : ''), namaStatus: namaStatus(o), kelasStatus: STATUS[o.status][2] }))); else t.replaceChildren(kosong('Belum ada pesanan.', 'Mulai belanja', '/#katalog'));
   },
   async keranjang() {
@@ -55,17 +48,13 @@ const R = {
   },
   async pesanan() {
     $('#p-tab').replaceChildren(...tabs(kelompok, filterPesanan, 'tabPesanan'));
-    const [semua, dm] = await Promise.all([Api.pesananSaya(), metode()]), os = semua.filter(o => filterPesanan === 'semua' || STATUS[o.status][1] === filterPesanan);
-    // produk yang sudah diulas (satu permintaan per produk unik dari pesanan selesai)
-    const sudah = new Set(), calon = [...new Set(os.filter(o => o.status === 'selesai').flatMap(o => o.items.map(x => x.produkId)).filter(x => x != null))];
-    await Promise.all(calon.map(async pid => { if (await Api.sudahUlas(pid)) sudah.add(pid); }));
+    const [semua, dm, sudah] = await Promise.all([Api.pesananSaya(), metode(), Api.sudahUlas()]), os = semua.filter(o => filterPesanan === 'semua' || STATUS[o.status][1] === filterPesanan);
     const isi = $('#p-isi'); if (!os.length) return isi.replaceChildren(kosong('Tidak ada pesanan di kategori ini.'));
     isi.replaceChildren(...os.map((o, i) => { const e = T.satu('t-pesanan', dataPesanan(o, sudah, dm)); e.dataset.id = o.id; e.style.animationDelay = Math.min(i, 8) * 50 + 'ms'; return e; }));
   },
   async favorit() {
     const [ids, ps] = await Promise.all([Api.favorit(), Api.produk()]), f = ps.filter(p => ids.includes(p.id)), el = $('#f-isi');
-    if (f.length) T.daftar(el, 't-favorit', f); else el.replaceChildren(Object.assign(kosong('Belum ada produk favorit.', 'Jelajahi produk', '/#katalog'), { className: 'col-span-full' }));
-    if (!f.length) el.firstElementChild.classList.add('col-span-full');
+    if (f.length) T.daftar(el, 't-favorit', f); else el.replaceChildren(kosong('Belum ada produk favorit.', 'Jelajahi produk', '/#katalog'));
   },
   async statistik() {
     $('#s-tab').replaceChildren(...tabs({ semua: 'Semua waktu', bulan: 'Bulanan', minggu: 'Mingguan', hari: 'Hari ini' }, rentang, 'rentang'));
@@ -106,9 +95,8 @@ function checkout() {
 async function terima(id) {
   const o = await Api.pesananById(id); if (!o) return Toast.err('Pesanan tidak ditemukan.'); let foto = null;
   const m = Modal.dari('t-terima', { ...o, infoTiba: !!o.batasTerima }, 'max-w-md');
-  $('#tr-file', m).onchange = async e => { const f = e.target.files[0], er = await K.cekGambar(f), p = $('#tr-prev', m); $('#tr-err', m).textContent = er || ''; foto = null;
-    if (er) { p.classList.add('hidden'); e.target.value = ''; return; }
-    try { foto = await K.kecilkan(f, 900); p.src = foto; p.classList.remove('hidden'); } catch (x) { $('#tr-err', m).textContent = x.message; } };
+  $('#tr-file', m).onchange = async e => { const p = $('#tr-prev', m); $('#tr-err', m).textContent = ''; foto = null; p.classList.add('hidden');
+    try { foto = await K.bacaFoto(e.target, 900); p.src = foto; p.classList.remove('hidden'); } catch (x) { $('#tr-err', m).textContent = x.message; } };
   $('#tr-kirim', m).onclick = async () => { const b = $('#tr-kirim', m); b.disabled = true;
     try { await Api.terima(id, foto); m.tutup(); Toast.ok('Terima kasih! Pesanan selesai.'); R.pesanan(); } catch (x) { $('#tr-err', m).textContent = x.message; b.disabled = false; } };
 }
@@ -133,14 +121,14 @@ document.addEventListener('click', async e => {
     case 'checkout': { const o = await checkout(); if (!o) break; user = await Api.saya(true); Toast.ok('Pesanan dibuat. Lanjut ke pembayaran.'); location.href = '/bayar/' + o.id; break; }
     case 'tabPesanan': filterPesanan = v; R.pesanan(); break; case 'rentang': rentang = v; R.statistik(); break;
     case 'lacak': lacakAwal = String(id); if (location.hash === '#lacak') R.lacak(); else location.hash = '#lacak'; break;
-    case 'ulas': ulas(+a.dataset.p); break;
+    case 'ulas': await ulas(+a.dataset.p); break;
     case 'batal': if (await Modal.konfirmasi('Batalkan pesanan ini? Tagihan pembayarannya ikut dibatalkan.', 'Batalkan pesanan')) { await Api.batal(id); Toast.ok('Pesanan dibatalkan.'); R.pesanan(); } break;
-    case 'terima': terima(id); break;
+    case 'terima': await terima(id); break;
     case 'favCart': await Api.kerAdd(id, 1); Toast.ok('Ditambahkan ke keranjang.'); badgeNav(); break;
     case 'favHapus': await Api.favToggle(id); R.favorit(); break; } } catch (er) { Toast.err(er.message); }
 });
-$('#pf-file').onchange = async e => { const f = e.target.files[0], er = await K.cekGambar(f); $('#pf-err').textContent = er || ''; if (er) { fotoBaru = null; e.target.value = ''; return; }
-  try { fotoBaru = await K.kecilkan(f, 320); $('#pf-foto').innerHTML = avatar({ ...user, foto: fotoBaru }, 'w-full h-full text-3xl'); } catch (x) { $('#pf-err').textContent = x.message; } };
+$('#pf-file').onchange = async e => { $('#pf-err').textContent = ''; fotoBaru = null;
+  try { fotoBaru = await K.bacaFoto(e.target, 320); $('#pf-foto').innerHTML = avatar({ ...user, foto: fotoBaru }, 'w-full h-full text-3xl'); } catch (x) { $('#pf-err').textContent = x.message; } };
 $('#pf').onsubmit = async e => { e.preventDefault(); try { user = await Api.profil({ username: $('#pf-user').value.trim(), email: $('#pf-email').value.trim(), foto: fotoBaru,
     telepon: $('#pf-tel').value.trim(), alamat: $('#pf-alm').value.trim(), kota: $('#pf-kota').value.trim(), kodePos: $('#pf-pos').value.trim() }); fotoBaru = null; Dash.segarkanAvatar(user); $('#pf-err').textContent = ''; Toast.ok('Profil diperbarui.'); } catch (x) { $('#pf-err').textContent = x.message; } };
 $('#pf-ganti-email').onclick = () => {
@@ -150,7 +138,7 @@ $('#pf-ganti-email').onclick = () => {
     try {
       if (tahap === 1) {
         const em = $('#ge-email', m).value.trim(), pw = $('#ge-pw', m).value;
-        if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(em)) throw new Error('Format email tidak valid.');
+        if (!K.email(em)) throw new Error('Format email tidak valid.');
         if (!pw) throw new Error('Password saat ini wajib diisi.');
         const d = await Api.emailMinta(em, pw);
         $('#ge-tujuan', m).textContent = d.email; $('#ge-menit', m).textContent = d.berlaku;
